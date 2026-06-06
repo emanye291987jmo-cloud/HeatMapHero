@@ -1,0 +1,8 @@
+.context/
+.cache/
+.agentastic/
+__pycache__/
+*.pyc
+
+# Web UI runtime scan data (created at runtime, not source)
+web_data/
