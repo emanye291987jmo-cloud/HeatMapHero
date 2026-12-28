@@ -1,317 +1,328 @@
 <!DOCTYPE html>
-<html lang="en" data-metric="rssi">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HeatMap Hero — WiFi Coverage Surveyor</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Hanken+Grotesk:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <title>HeatMap Hero</title>
+  <link rel="preload" href="{{ url_for('static', filename='fonts/archivo-latin.woff2') }}" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  <script src="{{ url_for('static', filename='js/settings.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 </head>
 <body>
-  <!-- ───────────────── Launcher (cover sheet: create / open a scan) ───────────────── -->
-  <div class="launcher" id="launcher" hidden>
-    <div class="launcher__sheet">
-      <div class="launcher__head">
-        <span class="mark" aria-hidden="true">
-          <svg viewBox="0 0 40 40" width="34" height="34">
-            <circle cx="20" cy="20" r="13" fill="none" stroke="currentColor" stroke-width="1.2"/>
-            <circle cx="20" cy="20" r="5"  fill="none" stroke="currentColor" stroke-width="1.2"/>
-            <line x1="20" y1="0" x2="20" y2="40" stroke="currentColor" stroke-width="1"/>
-            <line x1="0" y1="20" x2="40" y2="20" stroke="currentColor" stroke-width="1"/>
-          </svg>
-        </span>
+  <svg hidden>
+    <symbol id="i-back" viewBox="0 0 20 20"><path d="M12.5 4 6.5 10l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-next" viewBox="0 0 20 20"><path d="m7.5 4 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 20 20"><path d="M3 6h7m4 0h3M3 14h3m4 0h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4 10h12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-home" viewBox="0 0 20 20"><path d="M3 9.5 10 3.5l7 6M5 8.5V16h10V8.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <!-- Home: preview on the left, every scan on the right -->
+  <main class="home" id="view-home" hidden>
+    <section class="stage" id="preview" aria-live="polite">
+      <p class="brand" data-raw>HeatMap Hero</p>
+      <div class="stage__map" id="preview-map">
+        <canvas id="preview-canvas" hidden></canvas>
+      </div>
+      <div class="stage__info" id="preview-info" hidden>
         <div>
-          <h1>HeatMap&nbsp;Hero</h1>
-          <p>Start a site survey — create a new scan or open a previous one.</p>
+          <h2 id="preview-name" data-raw></h2>
+          <p id="preview-note"></p>
         </div>
+        <button class="btn btn--primary" id="preview-open" type="button"></button>
       </div>
-
-      <div class="launcher__cols">
-        <section class="launcher__col">
-          <h2><span class="idx">A</span>New scan</h2>
-          <label class="field">
-            <span class="field__label">Scan name</span>
-            <input type="text" id="new-scan-name" class="input" placeholder="e.g. 3rd floor — east wing" maxlength="80" />
-          </label>
-          <p class="hint">A folder is created for this scan — its floor plan and every reading are stored together.</p>
-          <div class="launcher__choices">
-            <button class="btn-primary" id="btn-create-design" type="button">
-              <strong>Design floor plan</strong>
-              <em>Draw rooms &amp; place devices in the editor</em>
-            </button>
-            <button class="btn-secondary" id="btn-create-upload" type="button">
-              <strong>Upload a floor plan image</strong>
-              <em>Bring your own plan, or add one later</em>
-            </button>
-          </div>
-        </section>
-
-        <section class="launcher__col launcher__col--open">
-          <h2><span class="idx">B</span>Open scan</h2>
-          <div class="scan-list" id="scan-list">
-            <p class="scan-list__empty">No saved scans yet.</p>
-          </div>
-        </section>
+    </section>
+    <section class="library">
+      <header class="library__head">
+        <h1>Scans</h1>
+        <button class="btn btn--icon" type="button" data-settings="appearance" aria-label="Settings"><svg><use href="#i-settings"/></svg></button>
+      </header>
+      <button class="btn btn--primary btn--big" id="btn-new-scan" type="button"><svg><use href="#i-plus"/></svg><span>New scan</span></button>
+      <input class="input" id="scan-search" type="search" placeholder="Find a scan" aria-label="Find a scan" autocomplete="off" />
+      <ul class="scans" id="scan-list"></ul>
+      <div class="library__empty" id="home-empty" hidden>
+        <h2>No scans yet</h2>
+        <p>Create one to see where your WiFi is strong and where it drops.</p>
       </div>
-    </div>
-  </div>
+      <p class="library__empty" id="search-empty" hidden>No scan matches that name.</p>
+    </section>
+  </main>
 
-  <div class="frame" id="frame">
-    <!-- ───────────────── Title block (architectural drawing header) ───────────────── -->
-    <header class="titleblock">
-      <div class="titleblock__brand">
-        <span class="mark" aria-hidden="true">
-          <svg viewBox="0 0 40 40" width="40" height="40">
-            <circle cx="20" cy="20" r="13" fill="none" stroke="currentColor" stroke-width="1.2"/>
-            <circle cx="20" cy="20" r="5"  fill="none" stroke="currentColor" stroke-width="1.2"/>
-            <line x1="20" y1="0" x2="20" y2="40" stroke="currentColor" stroke-width="1"/>
-            <line x1="0" y1="20" x2="40" y2="20" stroke="currentColor" stroke-width="1"/>
+  <!-- New scan: name first, then how to add the plan -->
+  <main class="new" id="view-new" hidden>
+    <button class="btn btn--quiet new__back" id="new-back" type="button"><svg><use href="#i-back"/></svg><span>All scans</span></button>
+    <form class="new__step" id="new-form" novalidate>
+      <h1>Name your scan</h1>
+      <p>Use the place you are about to measure.</p>
+      <input class="new__name" type="text" id="new-name" maxlength="80" placeholder="Home, second floor" aria-label="Scan name" autocomplete="off" spellcheck="false" />
+      <p class="form-error" id="new-error" role="alert"></p>
+      <button class="btn btn--primary btn--big" type="submit">Continue</button>
+    </form>
+    <section class="new__step new__step--plan" id="new-plan" hidden>
+      <p class="new__chosen"><strong id="new-chosen" data-raw></strong><button class="link" id="new-rename" type="button">Change name</button></p>
+      <h1 id="new-plan-title" tabindex="-1">Add the floor plan</h1>
+      <p>You will take WiFi readings on top of it.</p>
+      <div class="choices">
+        <button class="choice" id="choose-draw" type="button">
+          <svg class="choice__art" viewBox="0 0 280 130" aria-hidden="true">
+            <path class="art-grid" d="M0 26h280M0 52h280M0 78h280M0 104h280M28 0v130M56 0v130M84 0v130M112 0v130M140 0v130M168 0v130M196 0v130M224 0v130M252 0v130"/>
+            <path class="art-wall" d="M56 26h84v52H56zM140 26h84v78h-84z"/>
+            <path class="art-draft" d="M56 78h84v26H56z"/>
+            <path class="art-cursor" d="m140 104 5 17 4-7 8-2z"/>
           </svg>
-        </span>
-        <div class="titleblock__name">
-          <h1>HeatMap&nbsp;Hero</h1>
-          <p>WiFi coverage surveyor</p>
-        </div>
+          <strong>Draw it</strong>
+          <span>Drag out rooms with real measurements and place your router.</span>
+        </button>
+        <button class="choice" id="choose-upload" type="button">
+          <svg class="choice__art" viewBox="0 0 280 130" aria-hidden="true">
+            <rect class="art-drop" x="56" y="14" width="168" height="102" rx="10"/>
+            <path class="art-arrow" d="M140 88V46m-18 17 18-18 18 18"/>
+          </svg>
+          <strong>Upload an image</strong>
+          <span>Use a photo, screenshot or drawing you already have. You can also drop it here.</span>
+        </button>
       </div>
+    </section>
+  </main>
 
-      <div class="titleblock__scan">
-        <span class="titleblock__scan-k">Active scan</span>
-        <span class="titleblock__scan-v" id="meta-scan">—</span>
+  <!-- One scan: map, readings, log -->
+  <div class="scan" id="view-scan" hidden>
+    <header class="bar">
+      <button class="btn btn--quiet" id="btn-home" type="button"><svg><use href="#i-back"/></svg><span>All scans</span></button>
+      <div class="bar__name">
+        <h1 class="bar__title" id="scan-name" data-raw></h1>
+        <details class="menu" id="version-menu">
+          <summary class="btn"><span id="version-name-shown" data-raw></span></summary>
+          <div class="menu__body versions" id="version-list" data-raw></div>
+        </details>
       </div>
-
-      <dl class="titleblock__meta">
-        <div class="chip"><dt>System</dt><dd id="meta-os">—</dd></div>
-        <div class="chip"><dt>Adapter</dt><dd id="meta-adapter">—</dd></div>
-        <div class="chip chip--live"><dt>Last RSSI</dt><dd id="meta-rssi">— <span>dBm</span></dd></div>
-        <div class="titleblock__actions">
-          <button class="hbtn" id="btn-edit-plan" type="button" title="Edit the floor plan in the designer">Edit plan</button>
-          <button class="hbtn" id="btn-export" type="button" title="Export heatmap as PNG">Export</button>
-          <button class="hbtn hbtn--ghost" id="btn-scans" type="button" title="Switch scan">Scans</button>
-        </div>
-      </dl>
+      <div class="bar__actions" id="scan-actions">
+        <button class="btn" id="btn-optimize" type="button" aria-pressed="false">Optimize</button>
+        <details class="menu">
+          <summary class="btn">Floor plan</summary>
+          <div class="menu__body">
+            <button type="button" data-closes id="plan-edit">Edit floor plan</button>
+            <button type="button" data-closes id="plan-add-draw">Draw another floor</button>
+            <button type="button" data-closes id="plan-add-upload">Upload another floor</button>
+            <button type="button" data-closes id="plan-upload" data-raw></button>
+          </div>
+        </details>
+        <button class="btn" id="btn-export" type="button">Export image</button>
+        <button class="btn btn--icon" type="button" data-settings="appearance" aria-label="Settings"><svg><use href="#i-settings"/></svg></button>
+      </div>
     </header>
 
-    <main class="workspace">
-      <!-- ───────────────── Left rail: controls ───────────────── -->
-      <aside class="rail rail--controls panel" aria-label="Survey controls">
-        <section class="block">
-          <h2 class="block__title"><span class="idx">01</span>Floor plan</h2>
-          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload floor plan">
-            <svg class="dropzone__icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <path d="M12 16V4m0 0L7 9m5-5l5 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-            </svg>
-            <p class="dropzone__text">Drop a floor plan<br/><span>or click to browse</span></p>
-            <input type="file" id="file-input" accept="image/*" hidden />
-          </div>
-          <div id="plan-info" class="plan-info" hidden>
-            <span class="plan-info__name" id="plan-name">—</span>
-            <span class="plan-info__dims" id="plan-dims">—</span>
-            <button class="linkbtn" id="plan-clear" type="button">Remove</button>
-          </div>
-        </section>
-
-        <section class="block">
-          <h2 class="block__title"><span class="idx">02</span>Metric</h2>
-          <div class="metric-list" id="metric-list" role="radiogroup" aria-label="Heatmap metric"></div>
-        </section>
-
-        <section class="block">
-          <h2 class="block__title"><span class="idx">03</span>Survey</h2>
-
-          <label class="field">
-            <span class="field__label">WiFi adapter</span>
-            <span class="select">
-              <select id="adapter-select"></select>
-            </span>
-          </label>
-
-          <button id="sample-toggle" class="toggle-tool" type="button" aria-pressed="false">
-            <span class="toggle-tool__dot"></span>
-            <span class="toggle-tool__text">
-              <strong>Click-to-sample</strong>
-              <em>Click the plan to run analysis</em>
-            </span>
-          </button>
-
-          <details class="disclosure" id="iperf-block">
-            <summary>
-              <span class="disclosure__check" id="iperf-check"></span>
-              iperf3 throughput test
-            </summary>
-            <div class="disclosure__body">
-              <label class="field">
-                <span class="field__label">Server</span>
-                <input type="text" id="iperf-server" class="input" placeholder="10.0.0.10" />
-              </label>
-              <p class="hint">Leave blank to skip throughput. Requires an <code>iperf3 -s</code> host reachable on the network.</p>
+    <div class="work">
+      <section class="map" aria-label="Map">
+        <div class="well" id="well">
+          <canvas class="world" id="map-canvas"></canvas>
+          <div class="pin" id="pin" hidden>
+            <span class="pin__radar" id="pin-radar" hidden><i></i><i></i><i></i></span>
+            <span class="pin__dot"></span>
+            <div class="pin__card" id="pin-card">
+              <div id="pin-ask">
+                <strong>Are you standing here?</strong>
+                <p id="pin-ask-note"></p>
+                <div class="pin__row">
+                  <button class="btn btn--primary" id="pin-measure" type="button">Measure here</button>
+                  <button class="btn btn--quiet" id="pin-cancel" type="button">Cancel</button>
+                </div>
+              </div>
+              <div id="pin-busy" role="status" hidden>
+                <strong id="pin-step"></strong>
+                <p>Stay at this spot until it finishes.</p>
+              </div>
             </div>
-          </details>
-        </section>
-      </aside>
-
-      <!-- ───────────────── Center stage: the map ───────────────── -->
-      <section class="stage panel" aria-label="Coverage map">
-        <div class="stage__bar">
-          <div class="readout" id="coord-readout">
-            <span class="readout__k">X</span><span class="readout__v" id="coord-x">—</span>
-            <span class="readout__k">Y</span><span class="readout__v" id="coord-y">—</span>
-          </div>
-          <div class="stage__bar-right">
-            <label class="slider">
-              <span>Overlay</span>
-              <input type="range" id="opacity" min="0" max="100" value="78" />
-            </label>
-            <button class="seg" id="toggle-points" type="button" aria-pressed="true">Points</button>
-            <button class="seg" id="toggle-labels" type="button" aria-pressed="true">Labels</button>
-            <button class="seg" id="toggle-devices" type="button" aria-pressed="true">Devices</button>
-            <button class="seg" id="toggle-grid" type="button" aria-pressed="true">Grid</button>
           </div>
         </div>
-
-        <div class="stage__viewport" id="viewport">
-          <div class="stage__empty" id="stage-empty">
-            <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
-              <rect x="6" y="6" width="52" height="52" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="3 3"/>
-              <path d="M6 40l14-12 12 9 10-8 16 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-              <circle cx="24" cy="22" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/>
-            </svg>
-            <p>No floor plan loaded</p>
-            <span>Upload a plan, then enable <b>Click-to-sample</b> and tap a spot to take a reading.</span>
-          </div>
-
-          <div class="canvas-stack" id="canvas-stack" hidden>
-            <img id="plan-img" alt="Floor plan" />
-            <canvas id="heat-canvas"></canvas>
-            <canvas id="overlay-canvas"></canvas>
-            <div class="crosshair" id="crosshair" hidden>
-              <span class="crosshair__h"></span>
-              <span class="crosshair__v"></span>
-            </div>
-          </div>
-
-          <div class="legend" id="legend" hidden>
-            <span class="legend__title" id="legend-title">RSSI</span>
-            <div class="legend__scale" id="legend-scale">
-              <span class="legend__hi" id="legend-hi">—</span>
-              <div class="legend__bar" id="legend-bar"></div>
-              <span class="legend__lo" id="legend-lo">—</span>
-            </div>
-            <div class="legend__cats" id="legend-cats" hidden></div>
-            <span class="legend__unit" id="legend-unit">dBm</span>
+        <div class="map__top">
+          <div class="tabs" id="metric-tabs" role="group" aria-label="Map"></div>
+          <div class="map__chips">
+            <button class="btn btn--chip" id="estimate-toggle" type="button" aria-pressed="false" title="Show the signal expected from your walls and equipment" hidden>Estimate</button>
+            <button class="btn btn--chip" type="button" data-settings="map">Display</button>
           </div>
         </div>
+        <div class="movebar" id="movebar" role="alert" hidden>
+          <p id="movebar-text" data-raw></p>
+          <div>
+            <button class="btn btn--primary" id="move-new" type="button">Save as new version</button>
+            <button class="btn" id="move-keep" type="button">Keep in this version</button>
+            <button class="btn btn--quiet" id="move-undo" type="button">Undo</button>
+          </div>
+        </div>
+        <p class="notice" id="notice" hidden></p>
+        <div class="floors" id="map-floors" role="group" aria-label="Floors" hidden></div>
+        <div class="camera" id="map-camera">
+          <button type="button" data-cam="in" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-plus"/></svg></button>
+          <button type="button" data-cam="out" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-minus"/></svg></button>
+          <button type="button" data-cam="home" aria-label="Center the plan" title="Center the plan"><svg><use href="#i-home"/></svg></button>
+        </div>
+        <div class="legend" id="legend"></div>
       </section>
 
-      <!-- ───────────────── Right rail: data ───────────────── -->
-      <aside class="rail rail--data panel" aria-label="Survey data">
-        <section class="block">
-          <h2 class="block__title"><span class="idx">04</span>Statistics</h2>
-          <div class="stats" id="stats">
-            <div class="stat"><span class="stat__k">Points</span><span class="stat__v" id="stat-count">0</span></div>
-            <div class="stat"><span class="stat__k">Min</span><span class="stat__v" id="stat-min">—</span></div>
-            <div class="stat"><span class="stat__k">Avg</span><span class="stat__v" id="stat-avg">—</span></div>
-            <div class="stat"><span class="stat__k">Max</span><span class="stat__v" id="stat-max">—</span></div>
+      <aside class="panel" id="panel">
+        <!-- Overview: every reading -->
+        <div class="overview" id="panel-overview">
+          <section class="summary">
+            <h2 id="metric-name"></h2>
+            <p class="muted" id="metric-about"></p>
+            <div id="summary-body"></div>
+          </section>
+          <section class="readings" id="readings">
+            <div class="readings__head">
+              <h2 id="readings-title"></h2>
+              <button class="link" id="select-toggle" type="button"></button>
+            </div>
+            <ol class="rows" id="rows"></ol>
+            <p class="muted readings__tip" id="readings-tip">Click another spot on the plan to add a reading. Five or more, spread out, give a reliable map.</p>
+          </section>
+          <div class="bulk" id="bulk" hidden>
+            <button class="btn btn--quiet" id="bulk-all" type="button"></button>
+            <button class="btn btn--danger" id="bulk-delete" type="button" disabled></button>
           </div>
-        </section>
+        </div>
 
-        <section class="block">
-          <h2 class="block__title"><span class="idx">05</span>Selected reading</h2>
-          <dl class="details" id="details">
-            <div><dt>SSID</dt><dd id="d-ssid">—</dd></div>
-            <div><dt>Band</dt><dd id="d-band">—</dd></div>
-            <div><dt>Channel</dt><dd id="d-channel">—</dd></div>
-            <div><dt>TX rate</dt><dd id="d-tx">—</dd></div>
-            <div><dt>RSSI</dt><dd id="d-rssi">—</dd></div>
-            <div><dt>Latency</dt><dd id="d-latency">—</dd></div>
-            <div><dt>Jitter</dt><dd id="d-jitter">—</dd></div>
-            <div><dt>Loss</dt><dd id="d-loss">—</dd></div>
-          </dl>
-        </section>
+        <!-- One reading -->
+        <article class="detail" id="panel-detail" hidden>
+          <header class="detail__nav">
+            <button class="btn btn--quiet" id="detail-back" type="button"><svg><use href="#i-back"/></svg><span>All readings</span></button>
+            <span id="detail-count" data-raw></span>
+            <button class="btn btn--icon" id="detail-prev" type="button" aria-label="Previous reading"><svg><use href="#i-back"/></svg></button>
+            <button class="btn btn--icon" id="detail-next" type="button" aria-label="Next reading"><svg><use href="#i-next"/></svg></button>
+          </header>
+          <div class="detail__body">
+            <div class="dial" id="dial"></div>
+            <p class="detail__when" id="detail-when"></p>
+            <div class="tiles" id="detail-tiles"></div>
+            <h3>Connection</h3>
+            <dl class="facts" id="detail-network"></dl>
+            <button class="btn btn--quiet-danger" id="detail-delete" type="button">Delete this reading</button>
+          </div>
+        </article>
 
-        <section class="block block--grow">
-          <div class="block__head">
-            <h2 class="block__title"><span class="idx">06</span>Readings</h2>
-            <button class="linkbtn linkbtn--danger" id="btn-del-readings" type="button" hidden>Delete (0)</button>
-          </div>
-          <div class="table-wrap">
-            <table class="ptable">
-              <thead><tr>
-                <th class="ptable__chk"><input type="checkbox" id="select-all" aria-label="Select all readings" /></th>
-                <th>#</th><th>X</th><th>Y</th><th id="ptable-metric">RSSI</th>
-              </tr></thead>
-              <tbody id="ptable-body"></tbody>
-            </table>
-          </div>
-        </section>
+        <!-- Equipment, points of interest and better spots -->
+        <article class="optimize" id="panel-optimize" hidden>
+          <header class="optimize__head">
+            <h2>Optimize</h2>
+            <button class="btn btn--icon" id="opt-close" type="button" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+          </header>
+          <div class="optimize__body" id="opt-body" data-raw></div>
+        </article>
+
+        <footer class="speed">
+          <label class="switch"><input type="checkbox" role="switch" id="speed-quick" /><span>Speed test</span></label>
+          <button class="link" type="button" data-settings="measuring">Settings</button>
+        </footer>
       </aside>
-    </main>
+    </div>
 
-    <!-- ───────────────── Console (live analysis log) ───────────────── -->
-    <footer class="console" id="console">
-      <div class="console__bar">
-        <span class="console__title">
-          <span class="console__dot" id="console-dot"></span>Console
-        </span>
-        <span class="console__status" id="console-status">Idle</span>
-        <button class="linkbtn" id="console-clear" type="button">Clear</button>
+    <section class="log" id="log" hidden>
+      <div class="log__bar">
+        <button class="log__toggle" id="log-toggle" type="button" aria-expanded="false" aria-controls="log-text">
+          <svg><use href="#i-next"/></svg><strong>Log</strong><span id="log-last"></span>
+        </button>
+        <button class="link" id="log-copy" type="button">Copy</button>
+        <button class="link" id="log-clear" type="button">Clear</button>
       </div>
-      <pre class="console__log" id="console-log" aria-live="polite"></pre>
-    </footer>
+      <pre class="log__text" id="log-text" tabindex="0" data-raw hidden></pre>
+    </section>
   </div>
 
-  <!-- ───────────────── Floor plan designer (room + device editor) ───────────────── -->
-  <div class="designer" id="designer" hidden>
-    <header class="designer__bar">
-      <div class="designer__brand">
-        <span class="mark" aria-hidden="true">
-          <svg viewBox="0 0 40 40" width="28" height="28">
-            <circle cx="20" cy="20" r="13" fill="none" stroke="currentColor" stroke-width="1.2"/>
-            <rect x="11" y="11" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1"/>
-          </svg>
-        </span>
-        <div class="designer__name">
-          <h1>Floor plan designer</h1>
-          <p id="dz-title">—</p>
-        </div>
-      </div>
-
-      <div class="designer__tools">
-        <button class="hbtn" id="dz-add-room" type="button">+ Room</button>
-        <div class="dz-palette" id="dz-palette" role="group" aria-label="Add device">
-          <button class="dz-chip" data-device="router" type="button">Router</button>
-          <button class="dz-chip" data-device="mesh" type="button">Mesh</button>
-          <button class="dz-chip" data-device="repeater" type="button">Repeater</button>
-          <button class="dz-chip" data-device="modem" type="button">Modem</button>
-        </div>
-        <label class="dz-scale">
-          <span>Scale</span>
-          <input type="number" id="dz-scale" min="5" max="400" step="1" value="40" />
-          <span>px/m</span>
-        </label>
-        <button class="seg" id="dz-grid-toggle" type="button" aria-pressed="true">Grid</button>
-      </div>
-
-      <div class="designer__actions">
-        <span class="designer__hint" id="dz-hint"></span>
-        <button class="hbtn hbtn--ghost" id="dz-cancel" type="button">Cancel</button>
-        <button class="btn-primary btn-primary--sm" id="dz-save" type="button">Save &amp; use</button>
+  <!-- Floor plan editor -->
+  <div class="editor" id="view-editor" hidden>
+    <header class="bar">
+      <h1 class="bar__title">Draw floor plan</h1>
+      <p class="bar__status" id="ed-status" role="status"></p>
+      <div class="bar__actions">
+        <button class="btn btn--quiet" id="ed-undo" type="button" disabled>Undo</button>
+        <button class="btn btn--quiet" id="ed-redo" type="button" disabled>Redo</button>
+        <button class="btn" id="ed-cancel" type="button">Cancel</button>
+        <button class="btn btn--primary" id="ed-save" type="button">Save floor plan</button>
       </div>
     </header>
-
-    <div class="designer__body">
-      <div class="designer__canvas">
-        <div class="designer__stage" id="dz-stage"></div>
+    <div class="work">
+      <div class="map">
+        <div class="well well--editor" id="ed-well">
+          <canvas class="world" id="ed-canvas"></canvas>
+          <div class="editor__hint" id="ed-hint"><strong>Drag to draw your first room</strong><span>Each square is 1 meter.</span></div>
+        </div>
+        <p class="notice notice--top" id="ed-tip" data-raw hidden></p>
+        <div class="floors" id="ed-floors" role="group" aria-label="Floors"></div>
+        <div class="camera" id="ed-camera">
+          <button type="button" data-cam="in" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-plus"/></svg></button>
+          <button type="button" data-cam="out" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-minus"/></svg></button>
+          <button type="button" data-cam="home" aria-label="Center the plan" title="Center the plan"><svg><use href="#i-home"/></svg></button>
+        </div>
       </div>
-      <aside class="designer__inspector" id="dz-inspector" aria-label="Properties"></aside>
+      <aside class="panel">
+        <div class="panel__scroll">
+          <section id="ed-tools">
+            <h2>Add to the plan</h2>
+            <p class="muted">Drag an item onto the grid, or click it and draw.</p>
+            <div class="tools">
+              <button class="tool" data-item="room" type="button" aria-pressed="false" title="R"><canvas width="88" height="64"></canvas><span>Room</span></button>
+              <button class="tool" data-item="wall" type="button" aria-pressed="false" title="W"><canvas width="88" height="64"></canvas><span>Wall</span></button>
+              <button class="tool" data-item="door" type="button" aria-pressed="false" title="D"><canvas width="88" height="64"></canvas><span>Door</span></button>
+              <button class="tool" data-item="window" type="button" aria-pressed="false" title="N"><canvas width="88" height="64"></canvas><span>Window</span></button>
+              <button class="tool" data-item="passage" type="button" aria-pressed="false" title="O"><canvas width="88" height="64"></canvas><span>Open passage</span></button>
+              <button class="tool" data-item="router" type="button" aria-pressed="false"><canvas width="88" height="64"></canvas><span>Router</span></button>
+              <button class="tool" data-item="mesh" type="button" aria-pressed="false"><canvas width="88" height="64"></canvas><span>Mesh node</span></button>
+              <button class="tool" data-item="repeater" type="button" aria-pressed="false"><canvas width="88" height="64"></canvas><span>Repeater</span></button>
+              <button class="tool" data-item="modem" type="button" aria-pressed="false"><canvas width="88" height="64"></canvas><span>Modem</span></button>
+            </div>
+          </section>
+          <section id="ed-props"></section>
+        </div>
+      </aside>
     </div>
   </div>
 
-  <script src="{{ url_for('static', filename='vendor/konva.min.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/heatmap.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/designer.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  <span class="chip" id="ed-chip" data-raw hidden></span>
+  <input type="file" id="file-input" accept="image/*" hidden />
+
+  <dialog class="drawer" id="settings" aria-labelledby="settings-title">
+    <header class="drawer__head">
+      <h2 id="settings-title">Settings</h2>
+      <button class="btn btn--icon" id="settings-close" type="button" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="drawer__tabs" id="settings-tabs" role="tablist"></div>
+    <div class="drawer__body" id="settings-body" role="tabpanel"></div>
+  </dialog>
+
+  <dialog class="dialog" id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title" data-raw></h2>
+      <p id="confirm-body" data-raw></p>
+      <div class="dialog__actions">
+        <button class="btn" value="cancel">Cancel</button>
+        <button class="btn" id="confirm-ok" value="ok" data-raw></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="version-dialog" aria-labelledby="version-title">
+    <form method="dialog">
+      <h2 id="version-title" data-raw></h2>
+      <p id="version-note" data-raw></p>
+      <label class="field"><span>Name</span><input class="input" type="text" id="version-name" maxlength="80" autocomplete="off" required /></label>
+      <label class="field"><span>Description</span><textarea class="input" id="version-text" rows="3" maxlength="500" placeholder="What is different in this version"></textarea></label>
+      <div class="dialog__actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn btn--primary" id="version-ok" value="ok" data-raw></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden>
+    <span id="toast-text" data-raw></span>
+    <button class="link" id="toast-action" type="button" data-raw hidden></button>
+  </div>
+
+  {% for name in ['js/i18n', 'js/ui', 'js/camera', 'js/plan', 'js/radio', 'js/heatmap', 'js/mapview', 'js/designer', 'js/settings-panel', 'js/layouts', 'js/app'] %}
+  <script src="{{ url_for('static', filename=name + '.js') }}"></script>
+  {% endfor %}
 </body>
 </html>

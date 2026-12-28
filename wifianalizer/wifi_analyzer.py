@@ -7,6 +7,8 @@ Analyzes WiFi performance metrics including RSSI, throughput, latency, and more.
 import json
 import time
 import platform
+import glob
+import re
 import subprocess
 import threading
 import argparse
@@ -29,7 +31,9 @@ class WiFiAnalyzer:
         if self.os_type == "darwin":  # macOS
             return "en0"
         elif self.os_type == "linux":
-            return "wlan0"
+            # Wireless adapters have this folder, whatever they are called (wlan0, wlp3s0...)
+            found = sorted(glob.glob("/sys/class/net/*/wireless"))
+            return found[0].split("/")[4] if found else "wlan0"
         elif self.os_type == "windows":
             return "Wi-Fi"  # Default Windows WiFi adapter name
         return "wlan0"
@@ -50,33 +54,79 @@ class WiFiAnalyzer:
             return {}
     
     def _get_macos_wifi_info(self) -> Dict[str, Any]:
-        """Get WiFi info on macOS using airport command"""
+        """Get WiFi info on macOS.
+
+        The legacy `airport -I` utility was removed by Apple in macOS 14.4+,
+        so this parses `system_profiler SPAirPortDataType` instead. That
+        exposes signal/noise, channel, tx rate, MCS and PHY mode without
+        elevated privileges. SSID/BSSID are reported as "<redacted>" by macOS
+        unless the running app has been granted Location Services permission
+        (or the command is run with sudo).
+        """
         try:
-            # Get airport command path
-            airport_path = "/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport"
-            if not os.path.exists(airport_path):
-                airport_path = "airport"  # Try system PATH
-            
-            result = subprocess.run([airport_path, "-I"], 
+            result = subprocess.run(['system_profiler', 'SPAirPortDataType'],
                                   capture_output=True, text=True, check=True)
-            
+
             wifi_info = {}
-            for line in result.stdout.split('\n'):
+            in_current = False
+            ssid = 'N/A'
+            for raw in result.stdout.split('\n'):
+                line = raw.strip()
+                if line == 'Current Network Information:':
+                    in_current = True
+                    ssid = None  # next labelled line is the SSID
+                    continue
+                if not in_current:
+                    continue
+                # The block ends at the next section header.
+                if line in ('Other Local Wi-Fi Networks:', 'awdl0:') or \
+                        (line.endswith(':') and 'Network Information' in line):
+                    break
+                if not line:
+                    continue
+                if ssid is None and line.endswith(':') and ':' not in line[:-1]:
+                    # First labelled line inside the block is the SSID name.
+                    ssid = line[:-1]
+                    continue
                 if ':' in line:
-                    key, value = line.strip().split(':', 1)
-                    key = key.strip()
-                    value = value.strip()
-                    wifi_info[key] = value
-            
+                    key, value = line.split(':', 1)
+                    wifi_info[key.strip()] = value.strip()
+
+            # Signal / Noise comes as "-56 dBm / -90 dBm".
+            rssi = 'N/A'
+            noise = 'N/A'
+            sig_noise = wifi_info.get('Signal / Noise', '')
+            if '/' in sig_noise:
+                sig_part, noise_part = sig_noise.split('/', 1)
+                rssi = self._safe_int(sig_part.replace('dBm', '').strip())
+                noise = self._safe_int(noise_part.replace('dBm', '').strip())
+
+            # Channel comes as "149 (5GHz, 80MHz)" -> number, band, width.
+            channel_raw = wifi_info.get('Channel', 'N/A')
+            channel = channel_raw
+            band = 'N/A'
+            channel_width = 'N/A'
+            if '(' in channel_raw:
+                channel = channel_raw.split('(')[0].strip()
+                inside = channel_raw.split('(', 1)[1].rstrip(')')
+                parts = [p.strip() for p in inside.split(',')]
+                if parts:
+                    band = parts[0]  # e.g. "5GHz"
+                if len(parts) > 1:
+                    channel_width = parts[1]  # e.g. "80MHz"
+
             return {
-                'ssid': wifi_info.get('SSID', 'N/A'),
-                'bssid': wifi_info.get('BSSID', 'N/A'),
-                'rssi': self._safe_int(wifi_info.get('agrCtlRSSI', '0')),
-                'channel': wifi_info.get('channel', 'N/A'),
-                'cc': wifi_info.get('CC', 'N/A'),
-                'phy_mode': wifi_info.get('PHY CC', 'N/A'),
-                'tx_rate': wifi_info.get('lastTxRate', 'N/A'),
-                'mcs': wifi_info.get('MCS', 'N/A')
+                'ssid': ssid or 'N/A',
+                'bssid': 'N/A',  # not exposed by system_profiler without permission
+                'rssi': rssi,
+                'noise': noise,
+                'channel': channel,
+                'band': band,
+                'channel_width': channel_width,
+                'cc': wifi_info.get('Country Code', 'N/A'),
+                'phy_mode': wifi_info.get('PHY Mode', 'N/A'),
+                'tx_rate': wifi_info.get('Transmit Rate', 'N/A'),
+                'mcs': wifi_info.get('MCS Index', 'N/A')
             }
         except Exception as e:
             print(f"Error getting macOS WiFi info: {e}")
@@ -124,42 +174,55 @@ class WiFiAnalyzer:
     def _get_windows_wifi_info(self) -> Dict[str, Any]:
         """Get WiFi info on Windows using netsh command"""
         try:
-            result = subprocess.run(['netsh', 'wlan', 'show', 'interfaces'], 
-                                  capture_output=True, text=True, check=True, shell=True)
-            
-            wifi_info = {}
-            for line in result.stdout.split('\n'):
-                line = line.strip()
-                if ':' in line:
-                    key, value = line.split(':', 1)
-                    key = key.strip().lower()
-                    value = value.strip()
-                    
-                    if 'ssid' in key:
-                        wifi_info['ssid'] = value
-                    elif 'bssid' in key:
-                        wifi_info['bssid'] = value
-                    elif 'signal' in key:
-                        wifi_info['signal'] = value
-                    elif 'channel' in key:
-                        wifi_info['channel'] = value
-                    elif 'receive rate' in key:
-                        wifi_info['rx_rate'] = value
-                    elif 'transmit rate' in key:
-                        wifi_info['tx_rate'] = value
-            
-            return {
-                'ssid': wifi_info.get('ssid', 'N/A'),
-                'bssid': wifi_info.get('bssid', 'N/A'),
-                'signal': wifi_info.get('signal', 'N/A'),
-                'channel': wifi_info.get('channel', 'N/A'),
-                'tx_rate': wifi_info.get('tx_rate', 'N/A'),
-                'rx_rate': wifi_info.get('rx_rate', 'N/A')
-            }
+            result = subprocess.run(['netsh', 'wlan', 'show', 'interfaces'],
+                                  capture_output=True, text=True, errors='replace', check=True)
+            return self._parse_netsh(result.stdout, self.interface)
         except Exception as e:
             print(f"Error getting Windows WiFi info: {e}")
             return {}
     
+    @staticmethod
+    def _parse_netsh(output: str, interface: str = None) -> Dict[str, Any]:
+        """Read `netsh wlan show interfaces`, which Windows prints in its own language.
+
+        SSID, BSSID, "GHz" and "%" are the same everywhere; the other names are
+        matched in English and Spanish.
+        """
+        blocks = []
+        for raw in output.split('\n'):
+            if ':' not in raw:
+                continue
+            key, value = (part.strip() for part in raw.split(':', 1))
+            key = key.lower()
+            if key in ('name', 'nombre'):
+                blocks.append({'name': value})
+            elif blocks and value:
+                blocks[-1].setdefault(key, value)
+        connected = [b for b in blocks if 'ssid' in b]
+        info = next((b for b in connected if b['name'] == interface), connected[0] if connected else {})
+
+        def find(*names):
+            return next((v for k, v in info.items() if any(k.startswith(n) for n in names)), 'N/A')
+
+        percent = next((v.rstrip('% ') for v in info.values() if re.fullmatch(r'\d+\s*%', v)), None)
+        rssi = find('rssi')
+        if rssi == 'N/A' and percent is not None:
+            rssi = int(percent) / 2 - 100        # Windows defines quality this way: 0% is -100 dBm, 100% is -50
+        channel = find('channel', 'canal')
+        band = next((v.replace(' ', '') for v in info.values() if re.fullmatch(r'[\d.,]+\s*GHz', v)), 'N/A')
+        if band == 'N/A' and channel.isdigit():
+            band = '2.4GHz' if int(channel) <= 14 else '5GHz'      # versions that omit it predate 6 GHz
+        return {
+            'ssid': info.get('ssid', 'N/A'),
+            'bssid': find('bssid', 'ap bssid'),
+            'rssi': rssi if rssi == 'N/A' else int(float(rssi)),
+            'signal': f'{percent}%' if percent is not None else 'N/A',
+            'channel': channel,
+            'band': band,
+            'tx_rate': find('transmit rate', 'velocidad de transmisi'),
+            'rx_rate': find('receive rate', 'velocidad de recepci'),
+        }
+
     def _safe_int(self, value: str) -> int:
         """Safely convert string to int"""
         try:
@@ -171,12 +234,13 @@ class WiFiAnalyzer:
         """Get default gateway IP address"""
         try:
             if self.os_type == "windows":
-                result = subprocess.run(['ipconfig'], capture_output=True, text=True, shell=True)
-                for line in result.stdout.split('\n'):
-                    if 'Default Gateway' in line and ':' in line:
-                        gateway = line.split(':')[1].strip()
-                        if gateway and gateway != '':
-                            return gateway
+                # The routing table has no words to translate: network, mask, gateway, interface, metric.
+                result = subprocess.run(['route', 'print', '-4', '0.0.0.0'],
+                                      capture_output=True, text=True, errors='replace')
+                routes = [line.split() for line in result.stdout.split('\n')]
+                routes = [r for r in routes if len(r) == 5 and r[:2] == ['0.0.0.0', '0.0.0.0'] and r[4].isdigit()]
+                if routes:
+                    return min(routes, key=lambda r: int(r[4]))[2]
             else:
                 if self.os_type == "darwin":
                     result = subprocess.run(['route', '-n', 'get', 'default'], 
@@ -201,7 +265,7 @@ class WiFiAnalyzer:
             else:
                 cmd = ['ping', '-c', str(count), target]
             
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
             
             # Parse ping results
             lines = result.stdout.split('\n')
@@ -210,16 +274,11 @@ class WiFiAnalyzer:
             packets_received = 0
             
             for line in lines:
-                if 'time=' in line or 'time<' in line:
+                # "time=4.2 ms", "time<1ms" and, on a system in Spanish, "tiempo=4ms"
+                reply = re.search(r'\S([=<])(\d+(?:[.,]\d+)?)\s*m', line)
+                if reply:
                     packets_received += 1
-                    try:
-                        if 'time=' in line:
-                            time_str = line.split('time=')[1].split()[0].replace('ms', '')
-                            times.append(float(time_str))
-                        elif 'time<' in line:
-                            times.append(1.0)  # Assume <1ms
-                    except:
-                        continue
+                    times.append(float(reply.group(2).replace(',', '.')))
             
             if times:
                 avg_latency = sum(times) / len(times)
@@ -257,34 +316,68 @@ class WiFiAnalyzer:
             return {'error': 'No iperf3 server specified'}
         
         results = {}
-        
+
+        def _iperf_error(stdout, stderr):
+            """Pull iperf3's own error message out of its JSON or stderr."""
+            try:
+                data = json.loads(stdout)
+                if data.get('error'):
+                    return data['error']
+            except (ValueError, TypeError):
+                pass
+            return (stderr or stdout or 'unknown error').strip()
+
         # Test TCP throughput
         try:
             cmd = ['iperf3', '-c', server, '-t', str(duration), '-J']
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=duration + 10)
-            
+
             if result.returncode == 0:
                 tcp_data = json.loads(result.stdout)
                 if 'end' in tcp_data and 'sum_received' in tcp_data['end']:
                     results['tcp_throughput_mbps'] = tcp_data['end']['sum_received']['bits_per_second'] / 1e6
                     results['tcp_retransmits'] = tcp_data['end']['sum_sent'].get('retransmits', 0)
+                    print(f"  TCP: {results['tcp_throughput_mbps']:.1f} Mbps")
+            else:
+                msg = _iperf_error(result.stdout, result.stderr)
+                results['tcp_error'] = msg
+                print(f"  TCP test failed: {msg}")
+        except FileNotFoundError:
+            results['tcp_error'] = "iperf3 not installed on this machine (client side)"
+            print("  iperf3 not found — install it on this machine to enable throughput tests.")
+        except subprocess.TimeoutExpired:
+            results['tcp_error'] = 'TCP test timed out'
+            print(f"  TCP test timed out connecting to {server}:5201")
         except Exception as e:
             results['tcp_error'] = str(e)
-        
+            print(f"  TCP test error: {e}")
+
         # Test UDP throughput
         try:
             cmd = ['iperf3', '-c', server, '-u', '-t', str(duration), '-b', '100M', '-J']
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=duration + 10)
-            
+
             if result.returncode == 0:
                 udp_data = json.loads(result.stdout)
                 if 'end' in udp_data and 'sum' in udp_data['end']:
                     results['udp_throughput_mbps'] = udp_data['end']['sum']['bits_per_second'] / 1e6
                     results['udp_jitter_ms'] = udp_data['end']['sum'].get('jitter_ms', 0)
                     results['udp_lost_percent'] = udp_data['end']['sum'].get('lost_percent', 0)
+                    print(f"  UDP: {results['udp_throughput_mbps']:.1f} Mbps, "
+                          f"loss {results['udp_lost_percent']:.1f}%")
+            else:
+                msg = _iperf_error(result.stdout, result.stderr)
+                results['udp_error'] = msg
+                print(f"  UDP test failed: {msg}")
+        except FileNotFoundError:
+            results['udp_error'] = "iperf3 not installed on this machine (client side)"
+        except subprocess.TimeoutExpired:
+            results['udp_error'] = 'UDP test timed out'
+            print(f"  UDP test timed out connecting to {server}:5201")
         except Exception as e:
             results['udp_error'] = str(e)
-        
+            print(f"  UDP test error: {e}")
+
         return results
     
     def analyze_once(self) -> Dict[str, Any]:

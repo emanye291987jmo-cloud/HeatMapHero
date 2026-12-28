@@ -3,8 +3,8 @@ HeatMapHero — Web UI backend.
 
 A small Flask server that drives the existing cross-platform WiFiAnalyzer from a
 browser. Work is organised into **scans**: each scan is a self-contained project
-folder under web_data/scans/<id>/ holding its own floor plan, every analysis
-reading, and a scan.json manifest. On launch the UI asks the user to create a
+folder under web_data/scans/<id>/ holding its own floor plan, its versions (where
+the routers are in each), every analysis reading, and a scan.json manifest. On launch the UI asks the user to create a
 new scan or open an existing one.
 
 Runs the same on Windows, macOS and Linux. Start with:
@@ -15,27 +15,35 @@ then open http://127.0.0.1:5000 in a browser.
 """
 
 import contextlib
+import functools
 import glob
 import importlib.util
 import io
 import json
+import math
 import os
 import platform
 import queue
 import re
 import subprocess
 import threading
+import uuid
 from datetime import datetime
 
 from flask import (Flask, Response, jsonify, render_template, request,
                    send_from_directory)
+
+import ai_models
 
 # --------------------------------------------------------------------------- #
 # Paths and the WiFiAnalyzer import
 # --------------------------------------------------------------------------- #
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(ROOT, "web_data")
+# The desktop app keeps its data in the user's own folder, since updates replace the program.
+DATA_DIR = os.environ.get("HMH_DATA_DIR") or os.path.join(ROOT, "web_data")
+# Set by the desktop app, whose window cannot download files by itself.
+DOWNLOADS_DIR = os.environ.get("HMH_DOWNLOADS_DIR")
 SCANS_DIR = os.path.join(DATA_DIR, "scans")
 
 os.makedirs(SCANS_DIR, exist_ok=True)
@@ -91,22 +99,170 @@ def manifest_path(scan_id):
     return os.path.join(scan_dir(scan_id), "scan.json")
 
 
-def design_path(scan_id):
-    return os.path.join(scan_dir(scan_id), "floorplan.design.json")
+def layout_path(scan_id):
+    return os.path.join(scan_dir(scan_id), "layout.json")
 
 
-def read_design(scan_id):
-    """The editable floor-plan design (rooms + devices + scale), or None."""
+def floors_path(scan_id):
+    return os.path.join(scan_dir(scan_id), "floors.json")
+
+
+def _read_json(path):
     try:
-        with open(design_path(scan_id)) as fh:
+        with open(path) as fh:
             return json.load(fh)
     except (OSError, json.JSONDecodeError):
         return None
 
 
-def write_design(scan_id, design):
-    with open(design_path(scan_id), "w") as fh:
-        json.dump(design, fh, indent=2)
+def read_floors(scan_id):
+    """A scan's floors: {"base": <floor id>, "floors": [lowest ... highest]}.
+
+    Each floor has its own drawing (rooms, walls, openings, devices) and may sit
+    on an uploaded image. Readings without a floor belong to the base floor.
+    Scans saved before floors existed are converted on the fly; their files are
+    left alone until the next save.
+    """
+    data = _read_json(floors_path(scan_id))
+    if data and isinstance(data.get("floors"), list):
+        return data
+
+    fp = (read_manifest(scan_id) or {}).get("floorplan")
+    if not fp or not os.path.exists(os.path.join(scan_dir(scan_id), fp["file"])):
+        return {"base": "floor-1", "floors": []}
+    design = _read_json(os.path.join(scan_dir(scan_id), "floorplan.design.json"))
+    floor = clean_floor(dict(design or {}, id="floor-1"))
+    if not design:
+        floor["image"] = {k: fp.get(k) for k in ("file", "width", "height", "version")}
+        floor["scale_px_per_m"] = image_scale(fp["width"])
+    return {"base": "floor-1", "floors": [floor]}
+
+
+def _write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(data, fh, indent=2)
+    os.replace(tmp, path)
+
+
+def write_floors(scan_id, data):
+    _write_json(floors_path(scan_id), dict(data, version=2))
+
+
+def image_scale(width):
+    """Pixels per meter for an uploaded plan, assuming 12 m until the user sets it."""
+    return width / 12
+
+
+# Readings taken before versions existed belong to this one.
+BASE_VERSION = "v1"
+
+
+def read_layout(scan_id):
+    """What can change while the plan stays the same:
+    {"active", "versions": [{id, name, description, created, devices}], "places"}.
+
+    A version says where the equipment is (devices: floor id -> list) and owns the
+    readings taken that way. Places are spots that matter, shared by all versions.
+    Until layout.json exists there is one version, with the devices of the plan.
+    """
+    data = _read_json(layout_path(scan_id))
+    if data and data.get("versions"):
+        return data
+    devices = {f["id"]: f.get("devices") or [] for f in read_floors(scan_id)["floors"]}
+    created = (read_manifest(scan_id) or {}).get("created")
+    return {"active": BASE_VERSION, "places": [],
+            "versions": [{"id": BASE_VERSION, "name": "", "description": "", "created": created, "devices": devices}]}
+
+
+def write_layout(scan_id, data):
+    _write_json(layout_path(scan_id), data)
+
+
+def active_version(layout):
+    return next((v for v in layout["versions"] if v["id"] == layout["active"]), layout["versions"][0])
+
+
+def _finite(value, fallback=0.0):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    return value if math.isfinite(value) else fallback
+
+
+def _dicts(value):
+    return [i for i in (value if isinstance(value, list) else []) if isinstance(i, dict)]
+
+
+def clean_devices(raw):
+    types = ("router", "mesh", "repeater", "modem")
+    return [{"id": str(i.get("id") or f"device-{n}")[:80], "type": i["type"] if i.get("type") in types else "router",
+             "label": str(i.get("label") or "")[:80], "x": _finite(i.get("x")), "y": _finite(i.get("y")),
+             "locked": bool(i.get("locked")), "wired": bool(i.get("wired"))} for n, i in enumerate(_dicts(raw), 1)]
+
+
+def clean_layout(raw, floor_ids):
+    """Keep only known fields with valid values from a layout sent by the browser."""
+    versions = []
+    for item in _dicts(raw.get("versions")):
+        devices = item.get("devices") if isinstance(item.get("devices"), dict) else {}
+        versions.append({
+            "id": str(item.get("id") or "")[:80],
+            "name": str(item.get("name") or "").strip()[:80],
+            "description": str(item.get("description") or "").strip()[:500],
+            "created": str(item.get("created") or datetime.now().isoformat(timespec="seconds"))[:40],
+            "devices": {f: clean_devices(devices.get(f)) for f in floor_ids},
+        })
+    places = [{"id": str(i.get("id") or "")[:80], "name": str(i.get("name") or "")[:80], "floor": i["floor"],
+               "x": _finite(i.get("x")), "y": _finite(i.get("y")), "high": bool(i.get("high"))}
+              for i in _dicts(raw.get("places")) if i.get("floor") in floor_ids]
+    return {"active": str(raw.get("active") or ""), "versions": versions, "places": places}
+
+
+MATERIALS = ("drywall", "wood", "glass", "brick", "block", "concrete", "metal")
+SIDES = ("top", "right", "bottom", "left")
+
+
+def clean_floor(raw):
+    """Keep only known fields with valid values from a floor sent by the editor."""
+    num = _finite
+
+    def items(key):
+        return _dicts(raw.get(key))
+
+    def text(item, key):
+        return str(item.get(key) or "")[:80]
+
+    def one_of(value, allowed):
+        return value if value in allowed else allowed[0]
+
+    def nums(item, *keys):
+        return {k: num(item.get(k)) for k in keys}
+
+    def room_walls(room):
+        walls = room.get("walls") if isinstance(room.get("walls"), dict) else {}
+        out = {}
+        for side in SIDES:
+            wall = walls.get(side) if isinstance(walls.get(side), dict) else {}
+            out[side] = {"m": one_of(wall.get("m"), MATERIALS), "r": int(num(wall.get("r")))}
+        return out
+
+    scale = num(raw.get("scale_px_per_m"), 100.0)
+    return {
+        "id": text(raw, "id"),
+        "name": text(raw, "name"),
+        "scale_px_per_m": scale if scale > 0 else 100.0,
+        "image": None,
+        "rooms": [dict(nums(i, "x", "y", "w", "h"), id=text(i, "id"), name=text(i, "name"),
+                       walls=room_walls(i)) for i in items("rooms")],
+        "walls": [dict(nums(i, "x1", "y1", "x2", "y2"), id=text(i, "id"),
+                       m=one_of(i.get("m"), MATERIALS), r=int(num(i.get("r")))) for i in items("walls")],
+        "openings": [dict(nums(i, "x", "y", "w", "a"), id=text(i, "id"),
+                          type=one_of(i.get("type"), ("door", "window", "passage")),
+                          flip=int(num(i.get("flip"))) & 3) for i in items("openings")],
+        "devices": clean_devices(raw.get("devices")),
+    }
 
 
 def read_manifest(scan_id):
@@ -135,6 +291,19 @@ def create_scan(name):
     return scan_id
 
 
+def floors_state(scan_id):
+    """Floors as the browser sees them: a URL for each image, and the active version's devices."""
+    floors = []
+    devices = active_version(read_layout(scan_id))["devices"]
+    for floor in read_floors(scan_id)["floors"]:
+        image = floor.get("image")
+        if image:
+            image = dict(image, url=f"/media/floorplan?scan={scan_id}&floor={floor['id']}"
+                                    f"&v={image.get('version', 0)}")
+        floors.append(dict(floor, image=image, devices=devices.get(floor["id"]) or []))
+    return floors
+
+
 def list_scans():
     scans = []
     for entry in sorted(os.listdir(SCANS_DIR)):
@@ -150,7 +319,8 @@ def list_scans():
             "name": manifest["name"],
             "created": manifest.get("created"),
             "readings": readings,
-            "has_floorplan": bool(manifest.get("floorplan")),
+            "versions": len(read_layout(entry)["versions"]),
+            "floors": floors_state(entry),
         })
     scans.sort(key=lambda s: s.get("created") or "", reverse=True)
     return scans
@@ -189,7 +359,7 @@ def band_ghz(wifi):
     return None
 
 
-def normalize_point(data, source):
+def normalize_point(data, source, base=None, version=BASE_VERSION):
     """Flatten one raw analysis record into the shape the frontend expects."""
     coords = data.get("coordinates") or {}
     x, y = coords.get("x"), coords.get("y")
@@ -202,6 +372,8 @@ def normalize_point(data, source):
 
     return {
         "source": source,
+        "floor": data.get("floor") or base,
+        "version": data.get("version") or version,
         "x": float(x),
         "y": float(y),
         "timestamp": data.get("timestamp"),
@@ -223,6 +395,8 @@ def normalize_point(data, source):
 
 def load_points(scan_id):
     points = []
+    base = read_floors(scan_id)["base"]
+    versions = [v["id"] for v in read_layout(scan_id)["versions"]]
     for path in sorted(glob.glob(os.path.join(scan_dir(scan_id), "analysis_*.json"))):
         try:
             with open(path) as fh:
@@ -231,37 +405,29 @@ def load_points(scan_id):
             continue
         source = os.path.basename(path)
         for record in (data if isinstance(data, list) else [data]):
-            point = normalize_point(record, source)
+            point = normalize_point(record, source, base)
             if point:
+                if point["version"] not in versions:      # never hide a reading
+                    point["version"] = versions[0]
                 points.append(point)
     points.sort(key=lambda p: p.get("timestamp") or "")
     return points
-
-
-def floorplan_info(scan_id):
-    manifest = read_manifest(scan_id)
-    fp = manifest.get("floorplan") if manifest else None
-    if not fp or not os.path.exists(os.path.join(scan_dir(scan_id), fp["file"])):
-        return None
-    return {
-        "url": f"/media/floorplan?scan={scan_id}&v={fp.get('version', 0)}",
-        "width": fp["width"],
-        "height": fp["height"],
-        "name": fp.get("name", fp["file"]),
-        "design": read_design(scan_id),
-    }
 
 
 def scan_state(scan_id):
     manifest = read_manifest(scan_id)
     if not manifest:
         return None
+    layout = read_layout(scan_id)
     return {
         "id": manifest["id"],
         "name": manifest["name"],
         "created": manifest.get("created"),
-        "floorplan": floorplan_info(scan_id),
+        "floors": floors_state(scan_id),
         "points": load_points(scan_id),
+        "version": active_version(layout)["id"],
+        "versions": layout["versions"],
+        "places": layout["places"],
     }
 
 
@@ -274,9 +440,9 @@ def list_adapters():
     try:
         if OS_TYPE == "windows":
             out = subprocess.check_output(
-                ["netsh", "wlan", "show", "interfaces"], text=True, shell=True)
+                ["netsh", "wlan", "show", "interfaces"], text=True, errors="replace")
             for line in out.splitlines():
-                if line.strip().startswith("Name") and ":" in line:
+                if line.strip().startswith(("Name", "Nombre")) and ":" in line:
                     adapters.append(line.split(":", 1)[1].strip())
             adapters = adapters or ["Wi-Fi"]
         elif OS_TYPE == "darwin":
@@ -289,15 +455,7 @@ def list_adapters():
                             adapters.append(line.split(":", 1)[1].strip())
             adapters = adapters or ["en0", "en1"]
         elif OS_TYPE == "linux":
-            try:
-                out = subprocess.check_output(
-                    ["iwconfig"], text=True, stderr=subprocess.DEVNULL)
-                for line in out.splitlines():
-                    if "IEEE 802.11" in line:
-                        adapters.append(line.split()[0])
-            except (OSError, subprocess.CalledProcessError):
-                pass
-            adapters = adapters or ["wlan0", "wlan1"]
+            adapters = sorted(p.split("/")[4] for p in glob.glob("/sys/class/net/*/wireless")) or ["wlan0"]
     except (OSError, subprocess.CalledProcessError):
         pass
     seen, unique = set(), []
@@ -355,7 +513,30 @@ def api_state():
         "adapters": list_adapters(),
         "scans": list_scans(),
         "scan": active,
+        "data_dir": SCANS_DIR,
+        "saves_files": bool(DOWNLOADS_DIR),
     })
+
+
+@app.route("/api/export", methods=["POST"])
+def api_export():
+    """Save an exported image in Downloads. Only for the desktop app; browsers download it themselves."""
+    if not DOWNLOADS_DIR:
+        return jsonify({"error": "Not available here."}), 404
+    data = request.get_data()
+    if request.mimetype != "image/png" or not data.startswith(b"\x89PNG"):
+        return jsonify({"error": "That is not an image."}), 400
+    base = slugify(request.args.get("name"))[:120]
+    os.makedirs(DOWNLOADS_DIR, exist_ok=True)
+    n = 1
+    while True:
+        name = f"{base}.png" if n == 1 else f"{base}-{n}.png"
+        try:
+            with open(os.path.join(DOWNLOADS_DIR, name), "xb") as fh:
+                fh.write(data)
+            return jsonify({"file": name})
+        except FileExistsError:
+            n += 1
 
 
 @app.route("/api/scans", methods=["GET"])
@@ -372,6 +553,15 @@ def api_scans_create():
     scan_id = create_scan(name)
     _active_scan = scan_id
     return jsonify({"scan": scan_state(scan_id)})
+
+
+@app.route("/api/scans/<scan_id>", methods=["GET"])
+def api_scans_read(scan_id):
+    """Read a scan without making it the active one (used for previews)."""
+    state = scan_state(scan_id)
+    if state is None:
+        return jsonify({"error": "Scan not found."}), 404
+    return jsonify({"scan": state})
 
 
 @app.route("/api/scans/<scan_id>/open", methods=["POST"])
@@ -409,119 +599,162 @@ def _require_active():
 
 @app.route("/media/floorplan")
 def media_floorplan():
-    scan_id = request.args.get("scan") or _active_scan
-    manifest = read_manifest(scan_id) if scan_id else None
-    fp = manifest.get("floorplan") if manifest else None
-    if not fp:
+    scan_id = request.args.get("scan") or ""
+    if scan_id not in os.listdir(SCANS_DIR):
         return ("No floor plan", 404)
-    return send_from_directory(scan_dir(scan_id), fp["file"])
+    for floor in read_floors(scan_id)["floors"]:
+        if floor["id"] == request.args.get("floor") and floor.get("image"):
+            return send_from_directory(scan_dir(scan_id), floor["image"]["file"])
+    return ("No floor plan", 404)
 
 
-@app.route("/api/floorplan", methods=["POST"])
-def api_floorplan_upload():
+def _drop_unused_images(scan_id, before, after):
+    kept = {f["image"]["file"] for f in after if f.get("image")}
+    for floor in before:
+        name = (floor.get("image") or {}).get("file")
+        if name and name not in kept:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(scan_dir(scan_id), os.path.basename(name)))
+
+
+@app.route("/api/floors/image", methods=["POST"])
+def api_floor_image():
+    """Use an uploaded image as a floor's plan. Without a floor id, add a floor on top."""
     scan_id = _require_active()
     if not scan_id:
         return jsonify({"error": "No active scan."}), 409
-    if "file" not in request.files or not request.files["file"].filename:
+    file = request.files.get("file")
+    if not file or not file.filename:
         return jsonify({"error": "No file provided"}), 400
 
     from PIL import Image
-    file = request.files["file"]
-    ext = os.path.splitext(file.filename)[1].lower() or ".png"
-    stored = "floorplan" + ext
-    folder = scan_dir(scan_id)
-
-    for old in glob.glob(os.path.join(folder, "floorplan.*")):
-        try:
-            os.remove(old)
-        except OSError:
-            pass
-
-    dest = os.path.join(folder, stored)
-    file.save(dest)
     try:
-        with Image.open(dest) as img:
-            width, height = img.size
+        with Image.open(file.stream) as img:
+            (width, height), kind = img.size, (img.format or "png").lower()
     except Exception as exc:  # noqa: BLE001 - report bad uploads
-        os.remove(dest)
         return jsonify({"error": f"Not a valid image: {exc}"}), 400
 
-    manifest = read_manifest(scan_id)
-    version = (manifest.get("floorplan") or {}).get("version", 0) + 1
-    manifest["floorplan"] = {
-        "file": stored, "name": file.filename,
-        "width": width, "height": height, "version": version,
-    }
-    write_manifest(scan_id, manifest)
-    return jsonify(floorplan_info(scan_id))
+    data = read_floors(scan_id)
+    before = list(data["floors"])
+    floor_id = request.form.get("floor")
+    old = next((f for f in before if f["id"] == floor_id), None)
+    if floor_id and not old:
+        return jsonify({"error": "Floor not found."}), 404
+    if not old:
+        floor_id = f"floor-{uuid.uuid4().hex[:8]}" if before else data["base"]
+
+    stored = f"plan-{uuid.uuid4().hex[:8]}.{re.sub('[^a-z0-9]', '', kind)}"
+    file.stream.seek(0)
+    file.save(os.path.join(scan_dir(scan_id), stored))
+    floor = clean_floor({"id": floor_id, "name": old["name"] if old else request.form.get("name"),
+                         "scale_px_per_m": image_scale(width)})
+    version = ((old or {}).get("image") or {}).get("version") or 0
+    floor["image"] = {"file": stored, "width": width, "height": height, "version": version + 1}
+    layout = read_layout(scan_id)
+    data["floors"] = [floor if f is old else f for f in before] if old else before + [floor]
+    for version in layout["versions"]:            # positions on the previous plan mean nothing on this one
+        version["devices"][floor_id] = []
+    layout["places"] = [p for p in layout["places"] if p["floor"] != floor_id]
+    write_layout(scan_id, layout)
+    write_floors(scan_id, data)
+    _drop_unused_images(scan_id, before, data["floors"])
+    return jsonify({"scan": scan_state(scan_id), "floor": floor_id})
 
 
-@app.route("/api/floorplan", methods=["DELETE"])
-def api_floorplan_clear():
-    scan_id = _require_active()
-    if not scan_id:
-        return jsonify({"error": "No active scan."}), 409
-    manifest = read_manifest(scan_id)
-    manifest["floorplan"] = None
-    write_manifest(scan_id, manifest)
-    for old in glob.glob(os.path.join(scan_dir(scan_id), "floorplan.*")):
-        try:
-            os.remove(old)
-        except OSError:
-            pass
-    return jsonify({"ok": True})
+@app.route("/api/floors", methods=["PUT"])
+def api_floors_save():
+    """Save every floor from the editor.
 
-
-@app.route("/api/floorplan/design", methods=["POST"])
-def api_floorplan_design_save():
-    """Persist the editable floor-plan design (rooms + devices + scale).
-
-    The designer stores the rendered PNG via POST /api/floorplan first, then
-    calls this with the editable JSON so the plan can be re-opened and edited.
+    Floors listed in "deleted" also lose their readings; the editor asks first.
     """
     scan_id = _require_active()
     if not scan_id:
         return jsonify({"error": "No active scan."}), 409
-
     body = request.json or {}
+    data = read_floors(scan_id)
+    before = data["floors"]
+    images = {f["id"]: f.get("image") for f in before}
 
-    def _f(value, fallback=0.0):
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return fallback
+    floors, ids = [], set()
+    for raw in (body.get("floors") or []):
+        floor = clean_floor(raw)
+        if not floor["id"] or floor["id"] in ids:
+            return jsonify({"error": "Every floor needs its own id."}), 400
+        ids.add(floor["id"])
+        floor["image"] = images.get(floor["id"]) if raw.get("image") else None
+        floors.append(floor)
+    if not floors:
+        return jsonify({"error": "A plan needs at least one floor."}), 400
 
-    rooms = []
-    for r in (body.get("rooms") or []):
-        rooms.append({
-            "id": str(r.get("id", "")),
-            "name": str(r.get("name", "") or ""),
-            "x": _f(r.get("x")), "y": _f(r.get("y")),
-            "w": _f(r.get("w")), "h": _f(r.get("h")),
-        })
+    gone = {str(i) for i in (body.get("deleted") or [])} & set(images) - ids
+    doomed = {p["source"] for p in load_points(scan_id) if p["floor"] in gone}
+    if not before:
+        data["base"] = floors[0]["id"]
+    # Devices drawn in the editor belong to the version being shown.
+    layout = read_layout(scan_id)
+    active_version(layout)["devices"] = {f["id"]: f["devices"] for f in floors}
+    write_layout(scan_id, clean_layout(layout, [f["id"] for f in floors]))
+    data["floors"] = [dict(f, devices=[]) for f in floors]
+    write_floors(scan_id, data)
+    for source in doomed:
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(scan_dir(scan_id), source))
+    _drop_unused_images(scan_id, before, floors)
+    return jsonify({"scan": scan_state(scan_id)})
 
-    devices = []
-    for d in (body.get("devices") or []):
-        dtype = str(d.get("type", "router"))
-        if dtype not in ("router", "mesh", "repeater", "modem"):
-            dtype = "router"
-        devices.append({
-            "id": str(d.get("id", "")),
-            "type": dtype,
-            "label": str(d.get("label", "") or ""),
-            "x": _f(d.get("x")), "y": _f(d.get("y")),
-        })
 
-    design = {
-        "version": 1,
-        "scale_px_per_m": _f(body.get("scale_px_per_m"), 40.0) or 40.0,
-        "width": _f(body.get("width")),
-        "height": _f(body.get("height")),
-        "rooms": rooms,
-        "devices": devices,
-    }
-    write_design(scan_id, design)
-    return jsonify({"ok": True, "design": design})
+@app.route("/api/layout", methods=["PUT"])
+def api_layout_save():
+    """Save versions, where their equipment is, and the places that matter.
+
+    Versions listed in "deleted" also lose their readings; the browser asks first.
+    """
+    scan_id = _require_active()
+    if not scan_id:
+        return jsonify({"error": "No active scan."}), 409
+    body = request.json or {}
+    layout = clean_layout(body, [f["id"] for f in read_floors(scan_id)["floors"]])
+    ids = [v["id"] for v in layout["versions"]]
+    if not ids or not all(ids) or len(set(ids)) != len(ids):
+        return jsonify({"error": "Every version needs its own id."}), 400
+    if layout["active"] not in ids:
+        layout["active"] = ids[0]
+    gone = {str(i) for i in (body.get("deleted") or [])} - set(ids)
+    doomed = {p["source"] for p in load_points(scan_id) if p["version"] in gone}
+    write_layout(scan_id, layout)
+    for source in doomed:
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(scan_dir(scan_id), source))
+    return jsonify({"version": layout["active"], "versions": layout["versions"], "places": layout["places"],
+                    "points": load_points(scan_id)})
+
+
+# --------------------------------------------------------------------------- #
+# Routes — AI models
+# --------------------------------------------------------------------------- #
+
+@app.route("/api/ai")
+def api_ai_status():
+    return jsonify({"providers": ai_models.status()})
+
+
+@app.route("/api/ai/key", methods=["PUT"])
+def api_ai_key():
+    body = request.json or {}
+    try:
+        ai_models.set_key(body.get("provider"), body.get("key"))
+    except ai_models.AIError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"providers": ai_models.status()})
+
+
+@app.route("/api/ai/suggest", methods=["POST"])
+def api_ai_suggest():
+    body = request.json or {}
+    try:
+        return jsonify(ai_models.suggest(body.get("provider"), body.get("model"), body.get("place") or {}))
+    except ai_models.AIError as exc:
+        return jsonify({"error": str(exc)}), 502
 
 
 # --------------------------------------------------------------------------- #
@@ -565,8 +798,24 @@ def api_analyze():
     if x is None or y is None:
         return jsonify({"error": "x and y are required"}), 400
 
+    floors = read_floors(scan_id)
+    floor = request.args.get("floor")
+    if floor not in {f["id"] for f in floors["floors"]}:
+        floor = floors["base"]
+    layout = read_layout(scan_id)
+    version = request.args.get("version")
+    if version not in {v["id"] for v in layout["versions"]}:
+        version = active_version(layout)["id"]
+
     interface = request.args.get("interface") or None
     iperf_server = request.args.get("iperf_server") or None
+
+    def _count(name, default, low, high):
+        value = request.args.get(name, default, type=int)
+        return max(low, min(high, value if value is not None else default))
+
+    pings = _count("pings", 10, 3, 50)
+    speed_seconds = _count("speed_seconds", 10, 3, 60)
 
     def generate():
         if not _analysis_lock.acquire(blocking=False):
@@ -582,8 +831,14 @@ def api_analyze():
                 with contextlib.redirect_stdout(writer):
                     analyzer = WiFiAnalyzer(
                         interface=interface, iperf_server=iperf_server, x=x, y=y)
+                    analyzer.measure_latency = functools.partial(
+                        analyzer.measure_latency, count=pings)
+                    analyzer.measure_throughput = functools.partial(
+                        analyzer.measure_throughput, duration=speed_seconds)
                     print(f"Interface: {analyzer.interface}  |  OS: {analyzer.os_type}")
                     result = analyzer.analyze_once()
+                    result["floor"] = floor
+                    result["version"] = version
                     analyzer.results.append(result)
                 writer.flush()
 

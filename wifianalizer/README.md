@@ -1,6 +1,6 @@
-# HeatMapHero
+# WiFi analyzer
 
-![WiFi Network Analyzer](Assets/Gemini_Generated_Image_strvptstrvptstrv.png)
+![WiFi Network Analyzer](../Assets/Gemini_Generated_Image_strvptstrvptstrv.png)
 
 A cross-platform Python script for comprehensive WiFi network analysis and monitoring.
 

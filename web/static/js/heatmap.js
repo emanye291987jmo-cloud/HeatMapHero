@@ -1,325 +1,233 @@
 /* ============================================================================
-   HeatMap Hero — client-side coverage rendering.
-   Continuous metrics use inverse-distance-weighted interpolation colored by a
-   signal-quality ramp (red = poor → green = good). The categorical "band"
-   metric uses nearest-point regions colored per band. Markers carry value
-   labels. No dependencies.
+   HeatMap Hero — coverage rendering.
+   Each metric has a fixed quality scale, so a color always means the same thing
+   (red = poor, green = good) in every scan. Values between readings are
+   inverse-distance-weighted; the "band" metric uses nearest-point regions.
    ========================================================================== */
 
 const HeatMap = (() => {
   "use strict";
 
+  // Quality (0..1) where the rating changes; matches the four rating words.
+  const CUTS = [0.3, 0.55, 0.82];
+
+  // stops: [value, quality] from worst to best.
   const METRICS = {
-    rssi:           { key: "rssi",           label: "RSSI",        unit: "dBm",  goodHigh: true,  decimals: 0, domain: [-90, -40] },
-    band:           { key: "band",           label: "Band",        unit: "GHz",  categorical: true },
-    latency:        { key: "latency",        label: "Latency",     unit: "ms",   goodHigh: false, decimals: 1, domain: null },
-    tcp_throughput: { key: "tcp_throughput", label: "TCP",         unit: "Mbps", goodHigh: true,  decimals: 0, domain: null },
-    udp_loss:       { key: "udp_loss",       label: "UDP loss",    unit: "%",    goodHigh: false, decimals: 1, domain: [0, 10] },
-    packet_loss:    { key: "packet_loss",    label: "Packet loss", unit: "%",    goodHigh: false, decimals: 1, domain: [0, 10] },
-    jitter:         { key: "jitter",         label: "Jitter",      unit: "ms",   goodHigh: false, decimals: 2, domain: null },
+    rssi: {
+      label: "Signal strength", tab: "Signal", unit: "dBm", decimals: 0,
+      about: "",
+      words: ["Weak", "Fair", "Good", "Excellent"], worst: "Weakest spot",
+      stops: [[-85, 0], [-75, 0.3], [-67, 0.55], [-55, 0.82], [-35, 1]],
+    },
+    tcp_throughput: {
+      label: "Speed", tab: "Speed", unit: "Mbps", decimals: 0,
+      about: "How fast data moves between this computer and your speed test server.",
+      words: ["Slow", "Fair", "Fast", "Very fast"], worst: "Slowest spot",
+      stops: [[0, 0], [10, 0.3], [50, 0.55], [200, 0.82], [800, 1]],
+    },
+    latency: {
+      label: "Latency", tab: "Latency", unit: "ms", decimals: 1,
+      about: "How long the router takes to answer. Lower is better for calls and games.",
+      words: ["Slow", "Fair", "Good", "Excellent"], worst: "Slowest spot",
+      stops: [[100, 0], [50, 0.3], [20, 0.55], [8, 0.82], [2, 1]],
+    },
+    packet_loss: {
+      label: "Packet loss", tab: "Packet loss", unit: "%", decimals: 1,
+      about: "How much data never arrives. Anything above zero can cause stutter.",
+      words: ["Poor", "Fair", "Good", "Excellent"], worst: "Worst spot",
+      stops: [[10, 0], [5, 0.3], [2, 0.55], [0.5, 0.82], [0, 1]],
+    },
+    band: {
+      label: "WiFi band", tab: "Band", unit: "", categorical: true,
+      about: "Which WiFi band this computer was using at each spot.",
+    },
+    jitter: {
+      label: "Jitter", tab: "Jitter", unit: "ms", decimals: 1,
+      about: "How much latency varies. Lower means steadier calls and video.",
+      words: ["Poor", "Fair", "Good", "Excellent"], worst: "Worst spot",
+      stops: [[50, 0], [25, 0.3], [10, 0.55], [4, 0.82], [0, 1]],
+    },
+    udp_loss: {
+      label: "UDP loss", tab: "UDP loss", unit: "%", decimals: 1,
+      about: "Data lost during the speed test’s streaming check.",
+      words: ["Poor", "Fair", "Good", "Excellent"], worst: "Worst spot",
+      stops: [[10, 0], [5, 0.3], [2, 0.55], [0.5, 0.82], [0, 1]],
+    },
   };
-  const METRIC_ORDER = ["rssi", "band", "latency", "tcp_throughput", "udp_loss", "packet_loss", "jitter"];
+  const MAIN_METRICS = ["rssi", "tcp_throughput", "latency", "packet_loss"];
+  const MORE_METRICS = ["band", "jitter", "udp_loss"];
 
-  // Band categories (distinct hues, deliberately off the quality ramp).
+  // Band hues stay off the quality ramp so they never read as good or bad.
   const BANDS = {
-    "2.4": { label: "2.4 GHz", short: "2.4G", color: [233, 138, 64] },   // amber
-    "5":   { label: "5 GHz",   short: "5G",   color: [95, 208, 230] },   // cyan
-    "6":   { label: "6 GHz",   short: "6G",   color: [176, 140, 240] },  // violet
+    "2.4": { label: "2.4 GHz", color: [201, 104, 168] },
+    "5":   { label: "5 GHz",   color: [66, 133, 214] },
+    "6":   { label: "6 GHz",   color: [122, 92, 196] },
   };
-  const BAND_ORDER = ["2.4", "5", "6"];
 
-  const RAMP = [
-    [0.00, [221, 76, 58]],
-    [0.30, [233, 138, 64]],
-    [0.55, [221, 197, 74]],
-    [0.78, [122, 197, 110]],
-    [1.00, [62, 207, 142]],
-  ];
+  let ramp = Theme.rampFor(Theme.current());
+  let percent = false;      // show signal as a percentage
+  const NO_DATA = [140, 152, 163];
 
-  function rampColor(t) {
-    t = Math.max(0, Math.min(1, t));
-    for (let i = 1; i < RAMP.length; i++) {
-      const [p1, c1] = RAMP[i - 1];
-      const [p2, c2] = RAMP[i];
-      if (t <= p2) {
-        const f = (t - p1) / (p2 - p1 || 1);
-        return [
-          Math.round(c1[0] + (c2[0] - c1[0]) * f),
-          Math.round(c1[1] + (c2[1] - c1[1]) * f),
-          Math.round(c1[2] + (c2[2] - c1[2]) * f),
-        ];
+  function lerpStops(stops, x) {
+    if (x <= stops[0][0]) return stops[0][1];
+    for (let i = 1; i < stops.length; i++) {
+      if (x <= stops[i][0]) {
+        const [x0, y0] = stops[i - 1], [x1, y1] = stops[i];
+        const f = (x - x0) / (x1 - x0);
+        return Array.isArray(y0) ? y0.map((c, j) => Math.round(c + (y1[j] - c) * f)) : y0 + (y1 - y0) * f;
       }
     }
-    return RAMP[RAMP.length - 1][1];
+    return stops[stops.length - 1][1];
   }
 
+  const rampColor = (q) => lerpStops(ramp, q);
+
+  // Re-read the settings that change how values are rated, colored or written.
+  let version = 0;
+  function configure() {
+    version++;
+    ramp = Theme.rampFor(Theme.current());
+    percent = Settings.get("signalUnit") === "percent";
+    const a = Settings.get("cutFair"), b = Settings.get("cutGood"), c = Settings.get("cutExcellent");
+    METRICS.rssi.stops = [[a - 10, 0], [a, 0.3], [b, 0.55], [c, 0.82], [Math.max(c + 10, -35), 1]];
+    METRICS.rssi.about = percent
+      ? "How strongly WiFi reaches each spot."
+      : "How strongly WiFi reaches each spot. Closer to zero is stronger.";
+  }
+  // Draw with another theme's colors (used by the export), then restore.
+  function withRamp(theme, fn) {
+    const was = ramp;
+    ramp = Theme.rampFor(theme);
+    try { return fn(); } finally { ramp = was; }
+  }
   const rgb = (c) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
   const isCategorical = (key) => !!METRICS[key].categorical;
 
-  // Raw value for a point under a metric: number for continuous, band string for categorical.
-  function rawValue(p, metricKey) {
-    if (metricKey === "band") return p.band_ghz || null;
-    return p.metrics ? p.metrics[metricKey] : null;
+  function quality(key, value) {
+    const s = METRICS[key].stops;
+    // Metrics where lower is better are mirrored so stops always ascend.
+    return s[0][0] < s[s.length - 1][0]
+      ? lerpStops(s, value)
+      : lerpStops(s.map(([v, q]) => [-v, q]), -value);
   }
 
-  function usablePoints(points, metricKey) {
-    if (isCategorical(metricKey)) {
-      return points.filter((p) => rawValue(p, metricKey) != null);
+  const hasValue = (key, v) => (isCategorical(key) ? !!BANDS[v] : typeof v === "number" && isFinite(v));
+
+  function rating(key, value) {
+    if (isCategorical(key) || !hasValue(key, value)) return "";
+    // Rate the number the person sees, so the word always matches it.
+    const m = METRICS[key];
+    const q = quality(key, Number(value.toFixed(m.decimals)));
+    return t(m.words[CUTS.filter((c) => q >= c - 1e-9).length]);
+  }
+
+  function colorFor(key, value) {
+    if (!hasValue(key, value)) return NO_DATA;
+    return isCategorical(key) ? BANDS[value].color : rampColor(quality(key, value));
+  }
+
+  function rawValue(p, key) {
+    return key === "band" ? (p.band_ghz || null) : (p.metrics ? p.metrics[key] : null);
+  }
+  const usablePoints = (points, key) => points.filter((p) => hasValue(key, rawValue(p, key)));
+
+  function format(key, value, withUnit = true) {
+    if (!hasValue(key, value)) return t("No data");
+    if (isCategorical(key)) return BANDS[value].label;
+    const m = METRICS[key];
+    if (key === "rssi" && percent) return `${Math.round(Math.max(0, Math.min(100, 2 * (value + 100))))}%`;
+    const n = value.toFixed(m.decimals).replace(/\.0$/, "").replace("-", "\u2212");
+    if (!withUnit) return n;
+    return m.unit === "%" ? `${n}%` : `${n} ${m.unit}`;
+  }
+
+  function bandCategories(points) {
+    const present = new Set(usablePoints(points, "band").map((p) => p.band_ghz));
+    return Object.keys(BANDS).sort().filter((b) => present.has(b)).map((b) => ({ key: b, ...BANDS[b] }));
+  }
+
+  // Values at the rating boundaries, for the legend.
+  const cutValues = (key) => CUTS.map((c) => METRICS[key].stops.find((s) => s[1] === c)[0]);
+  const rampCss = () => `linear-gradient(to right, ${ramp.map(([q, c]) => `${rgb(c)} ${q * 100}%`).join(", ")})`;
+
+  // --- heat field ----------------------------------------------------------- //
+  // A small image of the estimated values over box (world units), to be stretched over it.
+  // reach: optional radius; areas farther from every reading stay blank.
+  function field({ points, metric, box, reach }) {
+    const categorical = isCategorical(metric), side = categorical ? 420 : 170;
+    const f = side / Math.max(box.w, box.h);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(2, Math.round(box.w * f)); canvas.height = Math.max(2, Math.round(box.h * f));
+    const ctx = canvas.getContext("2d"), img = ctx.createImageData(canvas.width, canvas.height);
+    const known = usablePoints(points, metric).map((p) => ({ x: p.x, y: p.y, v: rawValue(p, metric) }));
+    const floor2 = (Math.max(box.w, box.h) / 1000) ** 2;       // keeps the weight finite right on a reading
+
+    for (let gy = 0, i = 0; gy < canvas.height; gy++) {
+      const cy = box.y + ((gy + 0.5) / canvas.height) * box.h;
+      for (let gx = 0; gx < canvas.width; gx++, i += 4) {
+        const cx = box.x + ((gx + 0.5) / canvas.width) * box.w;
+        let num = 0, den = 0, best = Infinity, nearest = null;
+        for (const p of known) {
+          const d2 = Math.max(floor2, (cx - p.x) ** 2 + (cy - p.y) ** 2);
+          if (d2 < best) { best = d2; nearest = p.v; }
+          if (!categorical) { const wgt = 1 / Math.pow(d2, 1.2); num += wgt * p.v; den += wgt; }
+        }
+        const alpha = reach ? Math.max(0, Math.min(1, (reach - Math.sqrt(best)) / (reach * 0.35))) : 1;
+        const c = colorFor(metric, categorical ? nearest : num / den);
+        img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = Math.round(255 * alpha);
+      }
     }
-    return points.filter((p) => {
-      const v = rawValue(p, metricKey);
-      return typeof v === "number" && isFinite(v);
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+
+  // --- reading markers ------------------------------------------------------ //
+  function drawMarkers(ctx, v, { points, metric, active, showLabels, size = 1, theme }) {
+    const { w, h, k } = v;
+    const picked = points.some((p) => p.source === active);
+    const ordered = [...points].sort((a, b) => (a.source === active) - (b.source === active));
+    ordered.forEach((p) => {
+      const cx = (p.x - v.x) * v.z, cy = (p.y - v.y) * v.z;
+      if (cx < -60 * k || cy < -60 * k || cx > w + 60 * k || cy > h + 60 * k) return;
+      const value = rawValue(p, metric);
+      const on = p.source === active;
+      const r = (on ? 11 : 7) * k * size;
+      ctx.globalAlpha = picked && !on ? 0.42 : 1;       // let the open reading stand out
+
+      if (on) {
+        ctx.beginPath(); ctx.arc(cx, cy, r + 8 * k, 0, Math.PI * 2);
+        ctx.fillStyle = theme.accent; ctx.globalAlpha = 0.32; ctx.fill(); ctx.globalAlpha = 1;
+      }
+      ctx.beginPath(); ctx.arc(cx, cy, r + 1.8 * k, 0, Math.PI * 2);
+      ctx.fillStyle = on ? theme.accent : theme.ringEdge; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, r + 0.4 * k, 0, Math.PI * 2);
+      ctx.fillStyle = theme.ring; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, Math.max(k, r - 1.8 * k), 0, Math.PI * 2);
+      ctx.fillStyle = rgb(colorFor(metric, value)); ctx.fill();
+
+      if (showLabels && hasValue(metric, value)) {
+        const text = format(metric, value, false);
+        ctx.font = `650 ${12.5 * k * size}px ${Plan.FONT}`;
+        ctx.textBaseline = "middle"; ctx.textAlign = "center";
+        const bh = 21 * k * size, bw = Math.max(bh, ctx.measureText(text).width + 14 * k * size);
+        let by = cy - r - 7 * k - bh;
+        if (by < 2 * k) by = cy + r + 7 * k;            // flip below near the top edge
+        const bx = Math.max(2 * k, Math.min(w - bw - 2 * k, cx - bw / 2));
+        ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 6 * k);
+        ctx.fillStyle = on ? theme.accent : theme.label; ctx.fill();
+        ctx.lineWidth = k; ctx.strokeStyle = on ? theme.accent : theme.labelEdge; ctx.stroke();
+        ctx.fillStyle = on ? (theme.dark ? "#0b0d13" : "#ffffff") : theme.labelInk;
+        ctx.fillText(text, bx + bw / 2, by + bh / 2 + 0.5 * k);
+      }
+      ctx.globalAlpha = 1;
     });
   }
 
-  function valuesOf(points, metricKey) {
-    return usablePoints(points, metricKey).map((p) => rawValue(p, metricKey));
-  }
-
-  function domainFor(metricKey, points) {
-    const m = METRICS[metricKey];
-    const vals = valuesOf(points, metricKey);
-    let lo, hi;
-    if (m.domain) { lo = m.domain[0]; hi = m.domain[1]; }
-    else if (vals.length) { lo = Math.min(...vals); hi = Math.max(...vals); }
-    else { lo = 0; hi = 1; }
-    if (vals.length) { lo = Math.min(lo, ...vals); hi = Math.max(hi, ...vals); }
-    if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
-    return [lo, hi];
-  }
-
-  function quality(metricKey, value, domain) {
-    const m = METRICS[metricKey];
-    const c = Math.max(0, Math.min(1, (value - domain[0]) / (domain[1] - domain[0])));
-    return m.goodHigh ? c : 1 - c;
-  }
-
-  function colorFor(metricKey, value, domain) {
-    if (isCategorical(metricKey)) {
-      const cat = BANDS[value];
-      return cat ? cat.color : [95, 133, 149];
-    }
-    return rampColor(quality(metricKey, value, domain));
-  }
-
-  function format(metricKey, value) {
-    if (isCategorical(metricKey)) {
-      return value != null && BANDS[value] ? BANDS[value].label : "—";
-    }
-    if (typeof value !== "number" || !isFinite(value)) return "—";
-    return value.toFixed(METRICS[metricKey].decimals);
-  }
-
-  function legendGradient(metricKey, domain) {
-    const stops = [];
-    for (let i = 0; i <= 10; i++) {
-      const frac = i / 10;
-      const value = domain[0] + frac * (domain[1] - domain[0]);
-      stops.push(`${rgb(colorFor(metricKey, value, domain))} ${(1 - frac) * 100}%`);
-    }
-    return `linear-gradient(to top, ${stops.join(", ")})`;
-  }
-
-  // Present band categories in the data, in canonical order.
-  function bandCategories(points) {
-    const present = new Set(valuesOf(points, "band"));
-    return BAND_ORDER.filter((b) => present.has(b)).map((b) => ({ key: b, ...BANDS[b] }));
-  }
-
-  function fitCanvas(canvas) {
-    const dpr = window.devicePixelRatio || 1;
-    const w = canvas.clientWidth || canvas.parentElement.clientWidth;
-    const h = canvas.clientHeight || canvas.parentElement.clientHeight;
-    canvas.width = Math.max(1, Math.round(w * dpr));
-    canvas.height = Math.max(1, Math.round(h * dpr));
-    return { w: canvas.width, h: canvas.height };
-  }
-
-  // --- core: draw the field into an explicit 2D context -------------------- //
-  function renderFieldInto(ctx, w, h, { points, metric, imageW, imageH }) {
-    ctx.clearRect(0, 0, w, h);
-    const usable = usablePoints(points, metric);
-    const domain = domainFor(metric, usable);
-    if (!usable.length) return domain;
-
-    const proj = usable.map((p) => ({
-      x: (p.x / imageW) * w, y: (p.y / imageH) * h, v: rawValue(p, metric),
-    }));
-
-    const gw = Math.max(2, Math.min(150, Math.round(w / 6)));
-    const gh = Math.max(2, Math.round(gw * (h / w)));
-    const off = document.createElement("canvas");
-    off.width = gw; off.height = gh;
-    const offCtx = off.getContext("2d");
-    const img = offCtx.createImageData(gw, gh);
-    const categorical = isCategorical(metric);
-    const power = 2.4;
-
-    for (let gy = 0; gy < gh; gy++) {
-      const cy = ((gy + 0.5) / gh) * h;
-      for (let gx = 0; gx < gw; gx++) {
-        const cx = ((gx + 0.5) / gw) * w;
-        let color;
-        if (categorical) {
-          // Nearest point wins the cell (Voronoi-like regions).
-          let best = Infinity, val = null;
-          for (const p of proj) {
-            const dx = cx - p.x, dy = cy - p.y, d2 = dx * dx + dy * dy;
-            if (d2 < best) { best = d2; val = p.v; }
-          }
-          color = colorFor(metric, val, domain);
-        } else {
-          let num = 0, den = 0, exact = null;
-          for (const p of proj) {
-            const dx = cx - p.x, dy = cy - p.y, d2 = dx * dx + dy * dy;
-            if (d2 < 1) { exact = p.v; break; }
-            const wgt = 1 / Math.pow(d2, power / 2);
-            num += wgt * p.v; den += wgt;
-          }
-          color = colorFor(metric, exact !== null ? exact : num / den, domain);
-        }
-        const idx = (gy * gw + gx) * 4;
-        img.data[idx] = color[0]; img.data[idx + 1] = color[1];
-        img.data[idx + 2] = color[2]; img.data[idx + 3] = 255;
-      }
-    }
-    offCtx.putImageData(img, 0, 0);
-    // Smooth blend for continuous; crisp regions for categorical.
-    ctx.imageSmoothingEnabled = !categorical;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(off, 0, 0, gw, gh, 0, 0, w, h);
-    return domain;
-  }
-
-  // --- core: markers + value labels ---------------------------------------- //
-  function drawMarkersInto(ctx, w, h, { points, metric, domain, imageW, imageH, activeSource, showPoints, showLabels, devices, showDevices }) {
-    ctx.clearRect(0, 0, w, h);
-    // Devices sit beneath the survey markers and are independent of showPoints.
-    if (showDevices && devices && devices.length) {
-      drawDevicesInto(ctx, w, h, { devices, imageW, imageH });
-    }
-    if (!showPoints) return;
-    const categorical = isCategorical(metric);
-    const unit = Math.max(w, h) / 800;
-    const fontPx = Math.max(10, Math.round(12 * unit));
-    ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
-    ctx.textBaseline = "middle";
-
-    for (const p of points) {
-      const cx = (p.x / imageW) * w, cy = (p.y / imageH) * h;
-      const v = rawValue(p, metric);
-      const hasV = categorical ? v != null : (typeof v === "number" && isFinite(v));
-      const fill = hasV ? rgb(colorFor(metric, v, domain)) : "rgb(95,133,149)";
-      const active = p.source === activeSource;
-      const r = (active ? 6 : 4.5) * unit;
-
-      if (showLabels && hasV) {
-        const text = categorical ? (BANDS[v] ? BANDS[v].short : "?") : format(metric, v);
-        const padX = 5 * unit, padY = 3 * unit;
-        const tw = ctx.measureText(text).width;
-        const lx = cx + r + 3 * unit, ly = cy - r - fontPx * 0.7;
-        const bw = tw + padX * 2, bh = fontPx + padY * 2;
-        ctx.fillStyle = "rgba(6,21,32,0.82)";
-        ctx.strokeStyle = active ? "rgba(127,224,242,0.9)" : "rgba(95,208,230,0.35)";
-        ctx.lineWidth = 1 * unit;
-        roundRect(ctx, lx, ly - bh / 2, bw, bh, 3 * unit);
-        ctx.fill(); ctx.stroke();
-        ctx.fillStyle = active ? "rgb(180,238,248)" : "rgb(212,236,243)";
-        ctx.fillText(text, lx + padX, ly);
-      }
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = fill;
-      ctx.fill();
-      ctx.lineWidth = (active ? 2 : 1.4) * unit;
-      ctx.strokeStyle = active ? "rgb(127,224,242)" : "rgba(10,30,40,0.9)";
-      ctx.stroke();
-
-      if (active) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 5 * unit, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(127,224,242,0.45)";
-        ctx.lineWidth = 1.2 * unit;
-        ctx.stroke();
-      }
-    }
-  }
-
-  function roundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
-
-  // --- floor plan devices (router / mesh / repeater / modem) --------------- //
-  const DEVICE_GLYPH = { router: "R", mesh: "M", repeater: "↗", modem: "≋" };
-
-  function drawDevicesInto(ctx, w, h, { devices, imageW, imageH }) {
-    if (!devices || !devices.length) return;
-    const unit = Math.max(w, h) / 800;
-    const r = 12 * unit;
-    const fontPx = Math.max(9, Math.round(11 * unit));
-    ctx.save();
-    ctx.textBaseline = "middle";
-    for (const d of devices) {
-      const cx = (d.x / imageW) * w, cy = (d.y / imageH) * h;
-
-      // Tile
-      ctx.beginPath();
-      roundRect(ctx, cx - r, cy - r, r * 2, r * 2, 4 * unit);
-      ctx.fillStyle = "rgba(6,20,31,0.92)";
-      ctx.fill();
-      ctx.lineWidth = 1.5 * unit;
-      ctx.strokeStyle = "rgb(127,224,242)";
-      ctx.stroke();
-
-      // Glyph
-      ctx.fillStyle = "rgb(180,238,248)";
-      ctx.font = `700 ${Math.round(r * 1.05)}px "JetBrains Mono", monospace`;
-      ctx.textAlign = "center";
-      ctx.fillText(DEVICE_GLYPH[d.type] || "•", cx, cy + 0.5 * unit);
-
-      // Label
-      if (d.label) {
-        ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
-        const tw = ctx.measureText(d.label).width;
-        const padX = 5 * unit, padY = 3 * unit;
-        const bw = tw + padX * 2, bh = fontPx + padY * 2;
-        const lx = cx - bw / 2, ly = cy + r + 3 * unit;
-        ctx.beginPath();
-        roundRect(ctx, lx, ly, bw, bh, 3 * unit);
-        ctx.fillStyle = "rgba(6,21,32,0.82)";
-        ctx.fill();
-        ctx.lineWidth = 1 * unit;
-        ctx.strokeStyle = "rgba(127,224,242,0.5)";
-        ctx.stroke();
-        ctx.fillStyle = "rgb(212,236,243)";
-        ctx.textAlign = "center";
-        ctx.fillText(d.label, cx, ly + bh / 2);
-      }
-    }
-    ctx.restore();
-  }
-
-  function render(canvas, opts) {
-    const { w, h } = fitCanvas(canvas);
-    return renderFieldInto(canvas.getContext("2d"), w, h, opts);
-  }
-  function drawPoints(canvas, opts) {
-    const { w, h } = fitCanvas(canvas);
-    drawMarkersInto(canvas.getContext("2d"), w, h, opts);
-  }
+  configure();
 
   return {
-    METRICS, METRIC_ORDER, BANDS, BAND_ORDER,
-    render, drawPoints, renderFieldInto, drawMarkersInto, drawDevicesInto,
-    isCategorical, rawValue, valuesOf, usablePoints, bandCategories,
-    domainFor, colorFor, rampColor, rgb,
-    format, legendGradient,
+    METRICS, MAIN_METRICS, MORE_METRICS, CUTS, configure, withRamp, ramp: () => ramp,
+    field, stamp: () => version, drawMarkers, isCategorical, rawValue, usablePoints, bandCategories,
+    quality, rating, colorFor, rgb, format, cutValues, rampCss,
   };
 })();
