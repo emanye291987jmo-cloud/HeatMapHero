@@ -1,0 +1,5 @@
+# What goes inside the desktop app. The original Tk app needs more: see ../requirements.txt
+Flask>=3.0.0
+anthropic>=2.25.0
+certifi
+pyinstaller>=6.22

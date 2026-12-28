@@ -1,285 +1,121 @@
-# HeatMapHero - WiFi Analysis Heat Map Generator
+# HeatMapHero
 
-A cross-platform desktop application for visualizing WiFi performance data through interactive heat maps. HeatMapHero combines WiFi analysis capabilities with an intuitive GUI for creating professional-quality heat maps overlaid on background images.
+See where your WiFi is strong, where it is weak, and where to put your router.
 
-![HeatMapHero Screenshot](docs/screenshot.png)
+Draw your floor plan, walk around with your laptop, and click where you are standing. HeatMapHero measures the connection at each spot and turns it into a heat map. It runs on your own computer, in your browser.
 
-## Features
+![Measuring spots on a floor plan while the heat map fills in](docs/measure.gif)
 
-### 🎯 Core Functionality
-- **Interactive Heat Maps**: Generate beautiful heat maps for various WiFi metrics
-- **Background Image Support**: Overlay heat maps on floor plans, maps, or any image
-- **Cross-Platform**: Works on Windows, macOS, and Linux
-- **Dark Theme**: Modern dark UI for comfortable viewing
-- **Click Analysis**: Run WiFi analysis by clicking directly on the heat map
+## Get started
 
-### 📊 Supported Metrics
-- **RSSI (Signal Strength)**: Measure signal quality in dBm
-- **Latency**: Network response times and jitter
-- **Throughput**: TCP and UDP bandwidth measurements
-- **Packet Loss**: Connection reliability metrics
-- **Jitter**: Network stability analysis
+You need [Python](https://www.python.org/downloads/) 3.10 or newer and a computer with WiFi.
 
-### 🔧 Technical Features
-- Interpolated heat map visualization with multiple methods
-- JSON data format for easy integration
-- Real-time WiFi analysis using system tools
-- Automatic data reloading and visualization updates
-- Comprehensive error handling and logging
+**macOS and Linux**
 
-## Installation
-
-### Prerequisites
-- Python 3.7 or higher
-- pip package manager
-
-### Required Dependencies
 ```bash
+git clone https://github.com/DaddyNequis/HeatMapHero.git
+cd HeatMapHero
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
+python web_app.py
 ```
 
-**Core Dependencies:**
-- `tkinter` (usually included with Python)
-- `matplotlib` - for plotting and visualization
-- `scipy` - for interpolation algorithms
-- `numpy` - for numerical computations
-- `Pillow` - for image processing
+**Windows**
 
-**Optional Dependencies:**
-- `iperf3` - for throughput testing (install separately)
+```bat
+git clone https://github.com/DaddyNequis/HeatMapHero.git
+cd HeatMapHero
+py -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python web_app.py
+```
 
-### System Requirements
+Then open <http://127.0.0.1:5000>.
 
-#### Windows
-- Windows 10 or later
-- Administrative privileges for WiFi analysis
+On a Mac, AirPlay often uses port 5000 already. If the page does not open, choose another port and open that one instead:
 
-#### macOS
-- macOS 10.14 or later
-- Airport utility (built-in)
-
-#### Linux
-- Modern Linux distribution
-- `iw` and `iwconfig` utilities
-- `ping` command
-
-## Quick Start
-
-### 1. Launch the Application
 ```bash
-python hmh.py
+HMH_PORT=5002 python web_app.py
 ```
 
-### 2. Load Background Image (Optional)
-- Click "Load Background" to select a floor plan or map
-- Supported formats: PNG, JPEG, GIF, BMP, TIFF
+### As a desktop app
 
-### 3. Load WiFi Data
-- Click "Select Folder" to choose a directory containing JSON analysis files
-- Or use the click analysis feature to generate new data points
+HeatMapHero can also run in its own window, with no browser or terminal. To build the app for your system, install [Node.js](https://nodejs.org) and [Rust](https://rustup.rs), then run:
 
-### 4. Generate Heat Map
-- Select desired metric from dropdown
-- Click "Generate Heat Map"
-
-## WiFi Analysis Tool
-
-### Manual Analysis
-Run standalone WiFi analysis:
 ```bash
-# Single analysis
-python wifianalizer/wifi_analyzer.py --once --x 10.5 --y 25.0
-
-# Continuous monitoring
-python wifianalizer/wifi_analyzer.py --interval 30 --duration 3600
-
-# With iperf3 server
-python wifianalizer/wifi_analyzer.py --iperf-server 192.168.1.100 --once
+python3 desktop/build.py
 ```
 
-### Click Analysis Mode
-1. Enable "Click Analysis" checkbox in the GUI
-2. Click anywhere on the heat map
-3. WiFi analysis runs automatically at clicked coordinates
-4. Data automatically reloads and updates visualization
+On Linux, install [these packages](https://v2.tauri.app/start/prerequisites/#linux) first. The installer appears in `desktop/src-tauri/target/release/bundle/`: a `.dmg` on Mac, an `.exe` on Windows, and a `.deb` and `.rpm` on Linux. The computer you install it on does not need Python.
 
-## Data Format
+## How it works
 
-WiFi analysis data is stored in JSON format:
+### 1. Add your floor plan
 
-```json
-{
-  "timestamp": "2024-01-15T10:30:45.123456",
-  "coordinates": {
-    "x": 10.5,
-    "y": 25.0
-  },
-  "wifi_info": {
-    "ssid": "MyNetwork",
-    "bssid": "aa:bb:cc:dd:ee:ff",
-    "rssi": -45,
-    "channel": "6",
-    "tx_rate": "866.7 Mbps"
-  },
-  "latency": {
-    "avg_latency_ms": 15.2,
-    "packet_loss_percent": 0.0,
-    "jitter_ms": 2.1
-  },
-  "throughput": {
-    "tcp_throughput_mbps": 450.2,
-    "udp_throughput_mbps": 380.5
-  }
-}
-```
+Draw it by dragging rooms, doors, windows and routers onto the grid, or upload an image. You can set the material of each wall and add more floors.
 
-## Usage Guide
+![Drawing a floor plan with rooms, doors and a router](docs/draw.gif)
 
-### Heat Map Types
+### 2. Measure
 
-#### RSSI (Signal Strength)
-- **Range**: -100 dBm (poor) to -30 dBm (excellent)
-- **Color Scale**: Red (weak) to Green (strong)
-- **Best For**: Coverage analysis and dead spot identification
+Take your laptop to a spot, click that spot on the plan, and wait a few seconds. Five or more readings, spread out, give a reliable map. Switch between signal, latency, packet loss and more at the top.
 
-#### Latency
-- **Units**: Milliseconds (ms)
-- **Color Scale**: Blue (low) to Red (high)
-- **Best For**: Real-time application performance analysis
+### 3. Find better spots for your router
 
-#### Throughput
-- **Units**: Megabits per second (Mbps)
-- **Types**: TCP and UDP measurements
-- **Best For**: Bandwidth capacity planning
+Open **Optimize**, mark the places where good WiFi matters most, and let HeatMapHero look for better positions. Save the result as a new version, move your equipment, and measure again to compare.
 
-#### Packet Loss
-- **Units**: Percentage (%)
-- **Color Scale**: White (no loss) to Red (high loss)
-- **Best For**: Connection reliability assessment
+![Finding better positions for a router and a mesh node](docs/optimize.gif)
 
-### Advanced Features
+The recordings show a made-up home with sample readings.
 
-#### Interpolation Methods
-- **Cubic**: Smooth curves, best for dense data
-- **Linear**: Balanced approach for most scenarios
-- **Nearest**: Sharp boundaries, good for sparse data
+## What you can do
 
-#### Coordinate System
-- Origin (0,0) at bottom-left
-- X-axis: horizontal (left to right)
-- Y-axis: vertical (bottom to top)
-- Units can be meters, feet, or arbitrary
+- **Versions:** keep several setups of the same place, each with its own name, equipment and readings.
+- **Estimate:** see the expected signal from your walls, floors and equipment before you measure. It is an approximation, and it gets better with readings.
+- **Export:** save the map as an image.
+- **Settings:** three themes, English or Spanish, color-blind safe colors, and more.
 
-## Configuration
+## Optional extras
 
-### Application Settings
-Edit `core/config.py` to customize:
-- Window size and appearance
-- Interpolation parameters
-- Plot styling options
-- File type associations
+### Speed tests
 
-### Theme Customization
-Modify `gui/theme.py` for:
-- Color schemes
-- Font preferences
-- Plot styling
-- UI element appearance
+Install [iperf3](https://iperf.fr/iperf-download.php) on this computer and on another one in your network, ideally connected by cable. On the other one, run:
 
-## Troubleshooting
-
-### Common Issues
-
-#### "No WiFi interface found"
-- **Windows**: Ensure WiFi adapter is enabled
-- **macOS**: Check System Preferences > Network
-- **Linux**: Verify `iw` utility is installed
-
-#### "iperf3 command not found"
 ```bash
-# Install iperf3
-# Windows: Download from iperf.fr
-# macOS: brew install iperf3
-# Linux: sudo apt install iperf3
+iperf3 -s
 ```
 
-#### Interpolation Errors
-- Reduce data density or use 'nearest' method
-- Ensure coordinates are within reasonable ranges
-- Check for duplicate coordinate entries
+Then turn on **Speed test** in the app and enter that computer's IP address.
 
-#### Permission Denied
-- Run with administrator/sudo privileges
-- Check file permissions for JSON folder
-- Verify network interface access rights
+### Suggestions from an AI model
 
-### Debug Mode
-Enable verbose logging:
-```bash
-python hmh.py --debug
-```
+Claude or DeepSeek can also suggest positions, taking into account notes such as "the internet cable is by the window". Connect one in **Settings > Optimize** with your own API key. Each question uses credits from your account.
 
-## Development
+The app sends your plan, equipment, points of interest, estimated signal and note. It never sends your network name or readings.
 
-### Project Structure
-```
-HeatMapHero/
-├── core/                   # Core functionality
-│   ├── config.py          # Configuration settings
-│   ├── data_processor.py  # Data loading and processing
-│   └── heatmap_generator.py # Heat map creation
-├── gui/                   # User interface
-│   ├── main_window.py     # Main application window
-│   └── theme.py           # Theme and styling
-├── wifianalizer/          # WiFi analysis tools
-│   └── wifi_analyzer.py   # Cross-platform WiFi analyzer
-├── hmh.py                 # Main application entry point
-└── README.md              # This file
-```
+## Your data
 
-### Contributing
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
+Everything stays on your computer, including API keys. In the browser version it is in the `web_data/` folder, which Git ignores. The desktop app has its own folder, shown in **Settings > Export and data**.
 
-### Testing
-```bash
-# Run basic functionality test
-python -m pytest tests/
+To back up your scans, or move them from one version to the other, copy the `scans` folder.
 
-# Test WiFi analyzer
-python wifianalizer/wifi_analyzer.py --once --x 0 --y 0
-```
+## If something goes wrong
 
-## License
+| Problem | What to do |
+| --- | --- |
+| No signal is read | Check that WiFi is on and connected. On Linux, install `iw`. On Windows 11, turn on Location services, which it requires to share WiFi details. You can choose the adapter in **Settings > Measuring**. |
+| The network name is hidden | macOS hides it from apps like this one. Measurements still work. |
+| Speed test fails | Check that `iperf3 -s` is running on the other computer and that a firewall is not blocking port 5201. |
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+## Project layout
 
-## Acknowledgments
-
-- **matplotlib** team for excellent plotting capabilities
-- **scipy** team for interpolation algorithms
-- **tkinter** community for GUI framework
-- WiFi analysis inspiration from various network tools
-
-## Support
-
-### Documentation
-- [User Manual](docs/user_manual.md)
-- [API Reference](docs/api_reference.md)
-- [Examples](examples/)
-
-### Community
-- [GitHub Issues](https://github.com/yourusername/HeatMapHero/issues)
-- [Discussions](https://github.com/yourusername/HeatMapHero/discussions)
-
-### Version History
-- **v1.0.0**: Initial release with core functionality
-- **v0.9.0**: Beta release with click analysis
-- **v0.8.0**: Alpha release with basic heat maps
-
----
-
-**HeatMapHero** - Visualizing WiFi Performance, One Heat Map at a Time 🗺️📶
+| Path | What it is |
+| --- | --- |
+| `web_app.py` | Server for the web app |
+| `web/` | The page itself: plain HTML, CSS and JavaScript, with no build step |
+| `desktop/` | The desktop app: a [Tauri](https://tauri.app) window that starts the same server |
+| `ai_models.py` | Connection to Claude and DeepSeek |
+| `wifianalizer/` | Measures WiFi on macOS, Windows and Linux. [Also works from the terminal](wifianalizer/README.md) |
+| `hmh.py`, `gui/`, `core/` | The first version of HeatMapHero, with a simpler interface. Start it with `python hmh.py`. It needs Tk: `brew install python-tk` on macOS, `sudo apt install python3-tk` on Ubuntu |

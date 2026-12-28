@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>HeatMap Hero</title>
+<style>
+  html { height: 100%; background: #07080c; color: #f4f6fc; font: 16px/1.5 system-ui, sans-serif; }
+  body { height: 100%; margin: 0; display: grid; place-content: center; justify-items: center; gap: 18px; text-align: center; }
+  i { width: 26px; height: 26px; border-radius: 50%; border: 3px solid #343c52; border-top-color: #4f8cff; animation: turn .9s linear infinite; }
+  p { margin: 0; max-width: 46ch; color: #a3abc0; overflow-wrap: anywhere; }
+  .failed i { display: none; }
+  @keyframes turn { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { i { animation-duration: 4s; } }
+</style>
+</head>
+<body><i></i><p id="text"></p></body>
+</html>
