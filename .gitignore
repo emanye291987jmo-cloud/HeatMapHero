@@ -1,8 +1,23 @@
+# Your scans, floor plans and API keys (created when the app runs)
+web_data/
+
+# Loose readings saved by the desktop app or the command line analyzer
+analysis_*.json
+wifi_analysis_*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Tools
+.DS_Store
 .context/
 .cache/
 .agentastic/
-__pycache__/
-*.pyc
 
-# Web UI runtime scan data (created at runtime, not source)
-web_data/
+# Desktop app builds
+desktop/.venv/
+desktop/build/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
