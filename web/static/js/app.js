@@ -20,12 +20,16 @@
     sampling: false,
     showPoints: true,
     showLabels: true,
+    showDevices: true,
+    devices: [],              // [{ id, type, label, x, y }] from the floor plan design
     busy: false,
   };
 
   const el = {
     launcher: $("launcher"), frame: $("frame"),
-    newScanName: $("new-scan-name"), btnCreate: $("btn-create"),
+    newScanName: $("new-scan-name"),
+    btnCreateDesign: $("btn-create-design"), btnCreateUpload: $("btn-create-upload"),
+    btnEditPlan: $("btn-edit-plan"),
     scanList: $("scan-list"),
     metaScan: $("meta-scan"), btnExport: $("btn-export"), btnScans: $("btn-scans"),
     metaOs: $("meta-os"), metaAdapter: $("meta-adapter"), metaRssi: $("meta-rssi"),
@@ -41,7 +45,7 @@
     crosshair: $("crosshair"),
     coordX: $("coord-x"), coordY: $("coord-y"),
     opacity: $("opacity"), togglePoints: $("toggle-points"),
-    toggleLabels: $("toggle-labels"), toggleGrid: $("toggle-grid"),
+    toggleLabels: $("toggle-labels"), toggleDevices: $("toggle-devices"), toggleGrid: $("toggle-grid"),
     legend: $("legend"), legendTitle: $("legend-title"), legendBar: $("legend-bar"),
     legendScale: $("legend-scale"), legendCats: $("legend-cats"),
     legendHi: $("legend-hi"), legendLo: $("legend-lo"), legendUnit: $("legend-unit"),
@@ -128,10 +132,11 @@
   }
   function hideLauncher() { el.launcher.hidden = true; }
 
-  async function createScan() {
+  // mode: "design" → open the floor plan designer; "upload" → workspace (dropzone).
+  async function createScan(mode) {
     const name = el.newScanName.value.trim();
     if (!name) { el.newScanName.focus(); return; }
-    el.btnCreate.disabled = true;
+    el.btnCreateDesign.disabled = el.btnCreateUpload.disabled = true;
     try {
       const res = await fetch("/api/scans", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -139,13 +144,34 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not create scan");
-      loadScan(data.scan);
       logLine(`New scan created — "${data.scan.name}".`, "ok");
+      if (mode === "design") openDesigner(data.scan);
+      else loadScan(data.scan);
     } catch (err) {
       logLine(`Create failed: ${err.message}`, "err");
     } finally {
-      el.btnCreate.disabled = false;
+      el.btnCreateDesign.disabled = el.btnCreateUpload.disabled = false;
     }
+  }
+
+  // ---- floor plan designer ------------------------------------------------ //
+  function openDesigner(scan) {
+    state.scan = scan;            // keep the scan active while editing
+    el.metaScan.textContent = scan.name;
+    el.newScanName.value = "";
+    hideLauncher();
+    Designer.open(scan, {
+      onSave: (updated) => loadScan(updated),
+      onCancel: () => loadScan(scan),
+    });
+  }
+
+  function editPlan() {
+    if (!state.scan) return;
+    Designer.open(state.scan, {
+      onSave: (updated) => loadScan(updated),
+      onCancel: () => { /* return to the survey unchanged */ },
+    });
   }
 
   async function openScan(id) {
@@ -209,6 +235,9 @@
   // ---- floor plan --------------------------------------------------------- //
   function applyFloorplan(fp) {
     state.floorplan = fp;
+    state.devices = (fp && fp.design && fp.design.devices) ? fp.design.devices : [];
+    // "Edit plan" only applies to designs made in the editor (not bare uploads).
+    el.btnEditPlan.hidden = !(fp && fp.design);
     if (!fp) {
       el.canvasStack.hidden = true;
       el.stageEmpty.hidden = false;
@@ -265,6 +294,7 @@
       HeatMap.drawPoints(el.overlayCanvas, {
         ...opts, domain: lastDomain, activeSource: state.activeSource,
         showPoints: state.showPoints, showLabels: state.showLabels,
+        devices: state.devices, showDevices: state.showDevices,
       });
       updateLegend();
     }
@@ -544,6 +574,7 @@
     HeatMap.drawMarkersInto(ov.getContext("2d"), iw, ih, {
       points: state.points, metric: state.metric, domain, imageW: iw, imageH: ih,
       activeSource: null, showPoints: state.showPoints, showLabels: state.showLabels,
+      devices: state.devices, showDevices: state.showDevices,
     });
     ctx.drawImage(ov, 0, header);
 
@@ -614,9 +645,11 @@
   // ---- events ------------------------------------------------------------- //
   function wireEvents() {
     // Launcher
-    el.btnCreate.addEventListener("click", createScan);
-    el.newScanName.addEventListener("keydown", (e) => { if (e.key === "Enter") createScan(); });
+    el.btnCreateDesign.addEventListener("click", () => createScan("design"));
+    el.btnCreateUpload.addEventListener("click", () => createScan("upload"));
+    el.newScanName.addEventListener("keydown", (e) => { if (e.key === "Enter") createScan("design"); });
     el.btnScans.addEventListener("click", showLauncher);
+    el.btnEditPlan.addEventListener("click", editPlan);
     el.btnExport.addEventListener("click", exportPNG);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !el.launcher.hidden && state.scan) hideLauncher();
@@ -665,6 +698,7 @@
     el.opacity.addEventListener("input", () => { el.heatCanvas.style.opacity = el.opacity.value / 100; });
     el.togglePoints.addEventListener("click", () => toggleSeg("showPoints", el.togglePoints));
     el.toggleLabels.addEventListener("click", () => toggleSeg("showLabels", el.toggleLabels));
+    el.toggleDevices.addEventListener("click", () => toggleSeg("showDevices", el.toggleDevices));
     el.toggleGrid.addEventListener("click", () => {
       const on = el.toggleGrid.getAttribute("aria-pressed") !== "true";
       el.toggleGrid.setAttribute("aria-pressed", on ? "true" : "false");

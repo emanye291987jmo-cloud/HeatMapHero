@@ -192,8 +192,12 @@ const HeatMap = (() => {
   }
 
   // --- core: markers + value labels ---------------------------------------- //
-  function drawMarkersInto(ctx, w, h, { points, metric, domain, imageW, imageH, activeSource, showPoints, showLabels }) {
+  function drawMarkersInto(ctx, w, h, { points, metric, domain, imageW, imageH, activeSource, showPoints, showLabels, devices, showDevices }) {
     ctx.clearRect(0, 0, w, h);
+    // Devices sit beneath the survey markers and are independent of showPoints.
+    if (showDevices && devices && devices.length) {
+      drawDevicesInto(ctx, w, h, { devices, imageW, imageH });
+    }
     if (!showPoints) return;
     const categorical = isCategorical(metric);
     const unit = Math.max(w, h) / 800;
@@ -252,6 +256,56 @@ const HeatMap = (() => {
     ctx.closePath();
   }
 
+  // --- floor plan devices (router / mesh / repeater / modem) --------------- //
+  const DEVICE_GLYPH = { router: "R", mesh: "M", repeater: "↗", modem: "≋" };
+
+  function drawDevicesInto(ctx, w, h, { devices, imageW, imageH }) {
+    if (!devices || !devices.length) return;
+    const unit = Math.max(w, h) / 800;
+    const r = 12 * unit;
+    const fontPx = Math.max(9, Math.round(11 * unit));
+    ctx.save();
+    ctx.textBaseline = "middle";
+    for (const d of devices) {
+      const cx = (d.x / imageW) * w, cy = (d.y / imageH) * h;
+
+      // Tile
+      ctx.beginPath();
+      roundRect(ctx, cx - r, cy - r, r * 2, r * 2, 4 * unit);
+      ctx.fillStyle = "rgba(6,20,31,0.92)";
+      ctx.fill();
+      ctx.lineWidth = 1.5 * unit;
+      ctx.strokeStyle = "rgb(127,224,242)";
+      ctx.stroke();
+
+      // Glyph
+      ctx.fillStyle = "rgb(180,238,248)";
+      ctx.font = `700 ${Math.round(r * 1.05)}px "JetBrains Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.fillText(DEVICE_GLYPH[d.type] || "•", cx, cy + 0.5 * unit);
+
+      // Label
+      if (d.label) {
+        ctx.font = `600 ${fontPx}px "JetBrains Mono", monospace`;
+        const tw = ctx.measureText(d.label).width;
+        const padX = 5 * unit, padY = 3 * unit;
+        const bw = tw + padX * 2, bh = fontPx + padY * 2;
+        const lx = cx - bw / 2, ly = cy + r + 3 * unit;
+        ctx.beginPath();
+        roundRect(ctx, lx, ly, bw, bh, 3 * unit);
+        ctx.fillStyle = "rgba(6,21,32,0.82)";
+        ctx.fill();
+        ctx.lineWidth = 1 * unit;
+        ctx.strokeStyle = "rgba(127,224,242,0.5)";
+        ctx.stroke();
+        ctx.fillStyle = "rgb(212,236,243)";
+        ctx.textAlign = "center";
+        ctx.fillText(d.label, cx, ly + bh / 2);
+      }
+    }
+    ctx.restore();
+  }
+
   function render(canvas, opts) {
     const { w, h } = fitCanvas(canvas);
     return renderFieldInto(canvas.getContext("2d"), w, h, opts);
@@ -263,7 +317,7 @@ const HeatMap = (() => {
 
   return {
     METRICS, METRIC_ORDER, BANDS, BAND_ORDER,
-    render, drawPoints, renderFieldInto, drawMarkersInto,
+    render, drawPoints, renderFieldInto, drawMarkersInto, drawDevicesInto,
     isCategorical, rawValue, valuesOf, usablePoints, bandCategories,
     domainFor, colorFor, rampColor, rgb,
     format, legendGradient,

@@ -91,6 +91,24 @@ def manifest_path(scan_id):
     return os.path.join(scan_dir(scan_id), "scan.json")
 
 
+def design_path(scan_id):
+    return os.path.join(scan_dir(scan_id), "floorplan.design.json")
+
+
+def read_design(scan_id):
+    """The editable floor-plan design (rooms + devices + scale), or None."""
+    try:
+        with open(design_path(scan_id)) as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def write_design(scan_id, design):
+    with open(design_path(scan_id), "w") as fh:
+        json.dump(design, fh, indent=2)
+
+
 def read_manifest(scan_id):
     try:
         with open(manifest_path(scan_id)) as fh:
@@ -230,6 +248,7 @@ def floorplan_info(scan_id):
         "width": fp["width"],
         "height": fp["height"],
         "name": fp.get("name", fp["file"]),
+        "design": read_design(scan_id),
     }
 
 
@@ -451,6 +470,58 @@ def api_floorplan_clear():
         except OSError:
             pass
     return jsonify({"ok": True})
+
+
+@app.route("/api/floorplan/design", methods=["POST"])
+def api_floorplan_design_save():
+    """Persist the editable floor-plan design (rooms + devices + scale).
+
+    The designer stores the rendered PNG via POST /api/floorplan first, then
+    calls this with the editable JSON so the plan can be re-opened and edited.
+    """
+    scan_id = _require_active()
+    if not scan_id:
+        return jsonify({"error": "No active scan."}), 409
+
+    body = request.json or {}
+
+    def _f(value, fallback=0.0):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return fallback
+
+    rooms = []
+    for r in (body.get("rooms") or []):
+        rooms.append({
+            "id": str(r.get("id", "")),
+            "name": str(r.get("name", "") or ""),
+            "x": _f(r.get("x")), "y": _f(r.get("y")),
+            "w": _f(r.get("w")), "h": _f(r.get("h")),
+        })
+
+    devices = []
+    for d in (body.get("devices") or []):
+        dtype = str(d.get("type", "router"))
+        if dtype not in ("router", "mesh", "repeater", "modem"):
+            dtype = "router"
+        devices.append({
+            "id": str(d.get("id", "")),
+            "type": dtype,
+            "label": str(d.get("label", "") or ""),
+            "x": _f(d.get("x")), "y": _f(d.get("y")),
+        })
+
+    design = {
+        "version": 1,
+        "scale_px_per_m": _f(body.get("scale_px_per_m"), 40.0) or 40.0,
+        "width": _f(body.get("width")),
+        "height": _f(body.get("height")),
+        "rooms": rooms,
+        "devices": devices,
+    }
+    write_design(scan_id, design)
+    return jsonify({"ok": True, "design": design})
 
 
 # --------------------------------------------------------------------------- #

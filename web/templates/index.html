@@ -36,7 +36,16 @@
             <input type="text" id="new-scan-name" class="input" placeholder="e.g. 3rd floor — east wing" maxlength="80" />
           </label>
           <p class="hint">A folder is created for this scan — its floor plan and every reading are stored together.</p>
-          <button class="btn-primary" id="btn-create" type="button">Create scan</button>
+          <div class="launcher__choices">
+            <button class="btn-primary" id="btn-create-design" type="button">
+              <strong>Design floor plan</strong>
+              <em>Draw rooms &amp; place devices in the editor</em>
+            </button>
+            <button class="btn-secondary" id="btn-create-upload" type="button">
+              <strong>Upload a floor plan image</strong>
+              <em>Bring your own plan, or add one later</em>
+            </button>
+          </div>
         </section>
 
         <section class="launcher__col launcher__col--open">
@@ -77,6 +86,7 @@
         <div class="chip"><dt>Adapter</dt><dd id="meta-adapter">—</dd></div>
         <div class="chip chip--live"><dt>Last RSSI</dt><dd id="meta-rssi">— <span>dBm</span></dd></div>
         <div class="titleblock__actions">
+          <button class="hbtn" id="btn-edit-plan" type="button" title="Edit the floor plan in the designer">Edit plan</button>
           <button class="hbtn" id="btn-export" type="button" title="Export heatmap as PNG">Export</button>
           <button class="hbtn hbtn--ghost" id="btn-scans" type="button" title="Switch scan">Scans</button>
         </div>
@@ -156,6 +166,7 @@
             </label>
             <button class="seg" id="toggle-points" type="button" aria-pressed="true">Points</button>
             <button class="seg" id="toggle-labels" type="button" aria-pressed="true">Labels</button>
+            <button class="seg" id="toggle-devices" type="button" aria-pressed="true">Devices</button>
             <button class="seg" id="toggle-grid" type="button" aria-pressed="true">Grid</button>
           </div>
         </div>
@@ -251,7 +262,56 @@
     </footer>
   </div>
 
+  <!-- ───────────────── Floor plan designer (room + device editor) ───────────────── -->
+  <div class="designer" id="designer" hidden>
+    <header class="designer__bar">
+      <div class="designer__brand">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="28" height="28">
+            <circle cx="20" cy="20" r="13" fill="none" stroke="currentColor" stroke-width="1.2"/>
+            <rect x="11" y="11" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1"/>
+          </svg>
+        </span>
+        <div class="designer__name">
+          <h1>Floor plan designer</h1>
+          <p id="dz-title">—</p>
+        </div>
+      </div>
+
+      <div class="designer__tools">
+        <button class="hbtn" id="dz-add-room" type="button">+ Room</button>
+        <div class="dz-palette" id="dz-palette" role="group" aria-label="Add device">
+          <button class="dz-chip" data-device="router" type="button">Router</button>
+          <button class="dz-chip" data-device="mesh" type="button">Mesh</button>
+          <button class="dz-chip" data-device="repeater" type="button">Repeater</button>
+          <button class="dz-chip" data-device="modem" type="button">Modem</button>
+        </div>
+        <label class="dz-scale">
+          <span>Scale</span>
+          <input type="number" id="dz-scale" min="5" max="400" step="1" value="40" />
+          <span>px/m</span>
+        </label>
+        <button class="seg" id="dz-grid-toggle" type="button" aria-pressed="true">Grid</button>
+      </div>
+
+      <div class="designer__actions">
+        <span class="designer__hint" id="dz-hint"></span>
+        <button class="hbtn hbtn--ghost" id="dz-cancel" type="button">Cancel</button>
+        <button class="btn-primary btn-primary--sm" id="dz-save" type="button">Save &amp; use</button>
+      </div>
+    </header>
+
+    <div class="designer__body">
+      <div class="designer__canvas">
+        <div class="designer__stage" id="dz-stage"></div>
+      </div>
+      <aside class="designer__inspector" id="dz-inspector" aria-label="Properties"></aside>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='vendor/konva.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/heatmap.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/designer.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>
