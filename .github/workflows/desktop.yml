@@ -23,6 +23,7 @@ jobs:
           - { name: windows, os: windows-latest }
           - { name: linux, os: ubuntu-22.04 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -33,9 +34,14 @@ jobs:
         with: { workspaces: desktop/src-tauri }
       - name: Install Linux libraries
         if: runner.os == 'Linux'
+        # Ubuntu's servers sometimes hang, so stop and try again instead of waiting.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev iproute2
+          for try in 1 2 3; do
+            sudo timeout 300 apt-get -o Acquire::http::Timeout=30 update &&
+            sudo timeout 480 apt-get -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev build-essential libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev iproute2 && exit 0
+            sudo dpkg --configure -a || true
+          done
+          exit 1
       - name: Build
         run: python desktop/build.py
       - uses: actions/upload-artifact@v7

@@ -1,0 +1,36 @@
+name: Report a problem
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public. Please remove your network name and IP addresses from logs and screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the steps to repeat it, and what you expected instead.
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [macOS, Windows, Linux]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: System version
+      placeholder: Windows 11 24H2, Ubuntu 24.04, macOS 15
+  - type: dropdown
+    id: how
+    attributes:
+      label: How do you run it?
+      options: [Desktop app, From source in the browser]
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: If a reading failed, open the log in the app and paste it here.
+      render: text
