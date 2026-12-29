@@ -2,11 +2,32 @@
 
 See where your WiFi is strong, where it is weak, and where to put your router.
 
-Draw your floor plan, walk around with your laptop, and click where you are standing. HeatMapHero measures the connection at each spot and turns it into a heat map. It runs on your own computer, in your browser.
+Draw your floor plan, walk around with your laptop, and click where you are standing. HeatMapHero measures the connection at each spot and turns it into a heat map. It is free and runs on your own computer: macOS, Windows or Linux.
+
+**[Download](#download)** or [run it from source](#run-from-source)
 
 ![Measuring spots on a floor plan while the heat map fills in](docs/measure.gif)
 
-## Get started
+## Download
+
+Get the file for your system from the **[latest release](https://github.com/nullrid3r/HeatMapHero/releases/latest)**. You do not need Python or anything else.
+
+| System | File ending in |
+| --- | --- |
+| Mac with Apple silicon (M1 or newer) | `aarch64.dmg` |
+| Mac with Intel | `x64.dmg` |
+| Windows | `x64-setup.exe` |
+| Ubuntu, Debian | `amd64.deb` |
+| Fedora | `x86_64.rpm` |
+
+**The first time you open it,** your system will warn you, because the app is not signed with a paid Apple or Microsoft certificate:
+
+- **Mac:** try to open the app and close the warning. Then go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. The button is there for about an hour after you try.
+- **Windows:** click **More info**, then **Run anyway**.
+
+The Mac app has been tested with real WiFi. The Windows and Linux apps are new and still need testing on real computers. If you try one, [tell us how it went](https://github.com/nullrid3r/HeatMapHero/issues).
+
+## Run from source
 
 You need [Python](https://www.python.org/downloads/) 3.10 or newer and a computer with WiFi.
 
@@ -40,9 +61,9 @@ On a Mac, AirPlay often uses port 5000 already. If the page does not open, choos
 HMH_PORT=5002 python web_app.py
 ```
 
-### As a desktop app
+### Build the desktop app
 
-HeatMapHero can also run in its own window, with no browser or terminal. To build the app for your system, install [Node.js](https://nodejs.org) and [Rust](https://rustup.rs), then run:
+Install [Node.js](https://nodejs.org) and [Rust](https://rustup.rs), then run:
 
 ```bash
 python3 desktop/build.py
@@ -119,3 +140,11 @@ To back up your scans, or move them from one version to the other, copy the `sca
 | `ai_models.py` | Connection to Claude and DeepSeek |
 | `wifianalizer/` | Measures WiFi on macOS, Windows and Linux. [Also works from the terminal](wifianalizer/README.md) |
 | `hmh.py`, `gui/`, `core/` | The first version of HeatMapHero, with a simpler interface. Start it with `python hmh.py`. It needs Tk: `brew install python-tk` on macOS, `sudo apt install python3-tk` on Ubuntu |
+
+## Contributing
+
+Ideas, bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) or a [good first issue](https://github.com/nullrid3r/HeatMapHero/labels/good%20first%20issue).
+
+## License
+
+[MIT](LICENSE). The Archivo font has its own [open license](web/static/fonts/OFL.txt).
