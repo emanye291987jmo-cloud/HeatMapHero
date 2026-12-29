@@ -13,7 +13,7 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer and a compute
 **macOS and Linux**
 
 ```bash
-git clone https://github.com/DaddyNequis/HeatMapHero.git
+git clone https://github.com/nullrid3r/HeatMapHero.git
 cd HeatMapHero
 python3 -m venv .venv
 source .venv/bin/activate
@@ -24,7 +24,7 @@ python web_app.py
 **Windows**
 
 ```bat
-git clone https://github.com/DaddyNequis/HeatMapHero.git
+git clone https://github.com/nullrid3r/HeatMapHero.git
 cd HeatMapHero
 py -m venv .venv
 .venv\Scripts\activate
